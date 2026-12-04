@@ -231,7 +231,14 @@ public actor VoiceSynth {
         }
 
         var arguments = ["-F", input.path]
-        if let preset = settings.aquestalkPresetName { arguments += ["-P", preset] }
+        if let preset = settings.aquestalkPresetName {
+            // プリセット名はプロジェクトのファイルに入っている。人からもらったプロジェクトが、
+            // 名前のふりをした別の引数を渡すことがないよう、引数に見えるものと制御文字は受け付けない
+            guard !preset.hasPrefix("-"), preset.count <= 64, preset.unicodeScalars.allSatisfy({ $0.properties.generalCategory != .control }) else {
+                throw VoiceSynthError.aquestalkPresetMissing(preset)
+            }
+            arguments += ["-P", preset]
+        }
         arguments += ["-W", output.path]
         let code = try await Self.run(player, arguments: arguments, timeout: 120)
         switch code {

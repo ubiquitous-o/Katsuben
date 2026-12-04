@@ -439,6 +439,17 @@ final class RenderExportTests: XCTestCase {
             XCTAssertEqual(code, 135)
         }
 
+        // 引数に見えるプリセット名、制御文字の入ったもの、長すぎるものは、AquesTalkPlayer に渡さない
+        try Data().write(to: log)
+        for bad in ["-W", "-P", "a\nb", "a\u{0}b", String(repeating: "あ", count: 65)] {
+            voice.aquestalkPreset = bad
+            do {
+                _ = try await VoiceSynth.shared.synthesize(text: "テスト", settings: voice, to: out) { _ in }
+                XCTFail("エラーにならない: \(bad)")
+            } catch VoiceSynthError.aquestalkPresetMissing {}
+        }
+        XCTAssertEqual(try String(contentsOf: log, encoding: .utf8), "")
+
         // 終わらないときは止める
         do {
             _ = try await VoiceSynth.run(URL(fileURLWithPath: "/bin/sleep"), arguments: ["30"], timeout: 0.3)
@@ -1047,6 +1058,39 @@ final class RenderExportTests: XCTestCase {
         for broken in ["", "ftp://127.0.0.1", "127.0.0.1:50021"] {
             XCTAssertThrowsError(try VoiceSynth.voicevoxBase(broken), broken)
         }
+    }
+
+    /// 最近使ったプロジェクトの並びは、録画した日時の新しい順。開いても入れ替わらない
+    func testRecentProjects() throws {
+        let suite = "katsuben-test-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var urls: [URL] = []
+        for (i, name) in ["old", "middle", "new"].enumerated() {
+            let url = dir.appendingPathComponent("\(name).katsuben")
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            var manifest = ProjectManifest()
+            manifest.createdAt = Date(timeIntervalSince1970: 1_800_000_000 + Double(i) * 600)
+            try ProjectStore.saveManifest(manifest, to: url)
+            urls.append(url)
+        }
+        let names = { ProjectStore.recentProjects(defaults: defaults).map { $0.deletingPathExtension().lastPathComponent } }
+        XCTAssertEqual(names(), [])
+        // どの順に開いても、並びは同じ
+        for order in [[0, 1, 2], [2, 1, 0], [1, 2, 0], [0, 0, 2, 1, 0]] {
+            for i in order { ProjectStore.noteRecent(urls[i], defaults: defaults) }
+            XCTAssertEqual(names(), ["new", "middle", "old"], "\(order)")
+        }
+        // 消えたプロジェクトは出さない
+        try FileManager.default.removeItem(at: urls[1])
+        XCTAssertEqual(names(), ["new", "old"])
+        // 覚えるのは 20 件まで。開いたのがいちばん古いものから外す
+        for i in 0..<20 { ProjectStore.noteRecent(dir.appendingPathComponent("missing-\(i).katsuben"), defaults: defaults) }
+        XCTAssertEqual(names(), [])
+        ProjectStore.noteRecent(urls[0], defaults: defaults)
+        XCTAssertEqual(names(), ["old"])
     }
 
     func testKeyBadges() {
