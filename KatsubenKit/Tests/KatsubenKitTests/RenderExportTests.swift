@@ -274,6 +274,22 @@ final class RenderExportTests: XCTestCase {
         // カーソルの記録が無いときも、保存されている中心のまま
         XCTAssertEqual(ZoomTimeline(segments: [follow], transition: 0.5).state(at: 7).center, CGPoint(x: 0.9, y: 0.9))
 
+        // 受け取ったプロジェクトの値が壊れていても、落ちない。軌道は際限なく大きくならない
+        for (start, end) in [(-1e308, 1e308), (0.0, 1e308), (-1e308, 5.0), (1e300, 1e308), (2.0, 1e12)] {
+            let broken = ZoomSegment(start: start, end: end, scale: 2, centerX: 0.5, centerY: 0.5, auto: false)
+            XCTAssertLessThanOrEqual(FollowTrack(segment: broken, transition: 0.5, mouse: mouse).centers.count, 12 * 60 + 1, "\(start)〜\(end)")
+            let state = ZoomTimeline(segments: [broken], transition: 0.5, mouse: mouse).state(at: 7)
+            XCTAssertTrue(state.center.x.isFinite && state.center.y.isFinite, "\(start)〜\(end)")
+        }
+        let far = [MouseSample(t: 0, x: 0.2, y: 0.2), MouseSample(t: 1e308, x: 0.8, y: 0.8)]
+        let long = ZoomSegment(start: 0, end: 1e308, scale: 2, centerX: 0.5, centerY: 0.5, auto: false)
+        XCTAssertLessThanOrEqual(FollowTrack(segment: long, transition: 0.5, mouse: far).centers.count, Int(FollowTrack.maximumDuration * 60) + 1)
+        // カーソルの記録が区間の途中で終わっていても、最後の位置のまま続く
+        let short = Array(mouse.prefix(300))
+        timeline = ZoomTimeline(segments: [follow], transition: 0.5, mouse: short)
+        XCTAssertEqual(timeline.state(at: 7).center, timeline.state(at: 6).center)
+        XCTAssertEqual(timeline.state(at: 7).center.x, ZoomTimeline(segments: [follow], transition: 0.5, mouse: mouse).state(at: 7).center.x, accuracy: 1e-3)
+
         // 保存と読み込み。follow が無い以前のプロジェクトは、追従するものとして読む
         XCTAssertEqual(try JSONDecoder().decode(ZoomSegment.self, from: JSONEncoder().encode(fixed)), fixed)
         var object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(fixed)) as? [String: Any])

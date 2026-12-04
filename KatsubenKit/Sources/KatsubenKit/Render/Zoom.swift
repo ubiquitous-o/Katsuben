@@ -85,12 +85,14 @@ struct FollowTrack: Sendable {
     static let slack = 0.5
     /// 動きをならす時間（秒）
     static let smoothing = 0.15
+    /// 軌道を作る長さの上限（秒）。これより先は動かさない。
+    /// 受け取ったプロジェクトの値が壊れていても、軌道が際限なく大きくならないようにする
+    static let maximumDuration = 2.0 * 60 * 60
 
     let start: Double
     let centers: [CGPoint]
 
     init(segment: ZoomSegment, transition: Double, mouse: [MouseSample]) {
-        start = segment.start
         let half = 0.5 / max(1, segment.scale)
         let zone = half * Self.slack
         /// 中心の範囲。映す範囲が録画対象からはみ出さないところまで
@@ -115,11 +117,17 @@ struct FollowTrack: Sendable {
         x = bounded(x)
         y = bounded(y)
 
-        let count = max(1, Int(((segment.end - segment.start) / Self.step).rounded(.up))) + 1
+        // 軌道を作る範囲。カーソルの記録が無いところでは動かないので、記録のある範囲だけ作る
+        let lower = max(segment.start, (mouse.first?.t ?? segment.start) - 1)
+        let upper = min(segment.end, (mouse.last?.t ?? segment.end) + 1)
+        let span = upper - lower
+        let length = span.isFinite && lower.isFinite ? min(max(span, 0), Self.maximumDuration) : 0
+        start = lower.isFinite ? lower : 0
+        let count = Int((length / Self.step).rounded(.up)) + 1
         var xs = [Double](repeating: x, count: count)
         var ys = [Double](repeating: y, count: count)
         for k in 0..<count {
-            let t = segment.start + Double(k) * Self.step
+            let t = start + Double(k) * Self.step
             // 寄っている途中は動かさない。寄り終えてから追う
             if t >= arrival, let p = cursor(t) {
                 x = pulled(x, toward: p.x)
@@ -142,7 +150,9 @@ struct FollowTrack: Sendable {
     }
 
     func center(at t: Double) -> CGPoint {
-        let position = min(max((t - start) / Self.step, 0), Double(centers.count - 1))
+        let offset = (t - start) / Self.step
+        guard offset.isFinite else { return centers[0] }
+        let position = min(max(offset, 0), Double(centers.count - 1))
         let i = min(Int(position), centers.count - 1)
         let j = min(i + 1, centers.count - 1)
         let f = position - Double(i)
