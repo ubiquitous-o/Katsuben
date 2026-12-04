@@ -73,7 +73,7 @@ Source: https://github.com/openai/whisper
 
 ## 6. Avatar assets
 
-Katsuben bundles one sample 3D model. No other assets (2D characters, 3D models, or body animations) are bundled. It loads assets that you provide.
+Katsuben bundles one sample 3D model and body animations made for Katsuben. No other assets (2D characters, 3D models, or body animations from other sources) are bundled. It loads assets that you provide.
 
 ### Sample 3D model (included in the app)
 
@@ -99,10 +99,11 @@ Katsuben bundles one sample 3D model. No other assets (2D characters, 3D models,
 - For a model that requires credit (Credit: Required in VRM 1.0, or a CC BY family license in VRM 0.x), Katsuben prepares the credit text automatically. With Show Credit in Video on, it appears in the video. While it is off, include the credit elsewhere, such as the video description.
 
 ### Where 3D models are stored
-- The 3D model you choose is copied into the project (`.katsuben`). Sharing the project also shares the model. Do not share a project that contains an asset whose redistribution is not allowed.
+- The 3D model you choose is copied into the project (`.katsuben`) and onto this Mac (`~/Library/Application Support/Katsuben/avatar-models`). Sharing the project also shares the model. Do not share a project that contains an asset whose redistribution is not allowed.
 
 ### Body animations (for 3D models)
-- No body animation files are bundled. Binary FBX files that use the Mixamo skeleton (mixamorig) can be imported. Only the bone motion is read.
+- The body animations included in the app (idle, talking, greetings, and so on) were made for Katsuben (they are part of Katsuben's code, under the MIT License). They contain no data from other distributions.
+- Animation files from other sources are not bundled. Binary FBX files that use the Mixamo skeleton (mixamorig) can be imported. Only the bone motion is read.
 - Mixamo (Adobe) animations may be used in works such as videos, but redistributing the animation files themselves as assets is not permitted. Check the distributor's terms for the current conditions.
 - Imported files are stored only on this Mac (`~/Library/Application Support/Katsuben/animations`) and are not included in the project (`.katsuben`). Do not pass the files themselves to others.
 

@@ -24,7 +24,7 @@ public final class Exporter: @unchecked Sendable {
     /// model は 3D モデルのアバターを描くもの。渡さなければ、プロジェクトの 3D モデルをここで読み込む
     /// （編集画面のものとは別に持つ。髪や服のゆれが、プレビューの再生位置に引きずられない）
     /// character はキャラ素材の目録。渡さなければ、この Mac の素材置き場から探す。
-    /// motions は体のアニメーション。渡さなければ、この Mac のアニメーション置き場から読む
+    /// motions は体のアニメーション。渡さなければ、アプリに入っているものと、この Mac のアニメーション置き場のものを使う
     public func export(project: Project, to url: URL, model: (any AvatarModelSource)? = nil, character: AvatarCharacter? = nil, motions: [AvatarMotionClip]? = nil, progress: @escaping @Sendable (Double) -> Void) async throws {
         let manifest = project.manifest
         let settings = manifest.export
@@ -47,7 +47,7 @@ public final class Exporter: @unchecked Sendable {
         }
         var motions = motions
         if motions == nil, manifest.avatar.enabled, manifest.avatar.kind == .vrm, manifest.avatar.motionMode == .auto, model != nil {
-            motions = AvatarMotionLibrary.clips()
+            motions = AvatarMotionLibrary.merged(imported: AvatarMotionLibrary.clips())
             if isCancelled { throw CancellationError() }
         }
         let box = RenderStateBox(RenderState(manifest: manifest, events: project.events, directory: project.url, voice: voice, model: model, character: character, body: body, motions: motions ?? []))

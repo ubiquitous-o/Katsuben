@@ -1104,4 +1104,43 @@ final class AvatarTests: XCTestCase {
             }
         }
     }
+
+    /// モデル置き場：読み込んだ VRM は置き場にコピーされ、元のファイルを消しても一覧に残る
+    func testModelLibrary() throws {
+        let files = FileManager.default
+        let base = files.temporaryDirectory.appendingPathComponent("katsuben-models-\(UUID().uuidString)", isDirectory: true)
+        let root = base.appendingPathComponent("library", isDirectory: true)
+        try files.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: base) }
+        let source = base.appendingPathComponent("わたしのモデル.vrm")
+        try Data([1, 2, 3, 4]).write(to: source)
+
+        XCTAssertEqual(AvatarModelLibrary.names(in: root), [])
+        XCTAssertEqual(try AvatarModelLibrary.importFile(source, into: root), "わたしのモデル")
+        try files.removeItem(at: source)
+        XCTAssertEqual(AvatarModelLibrary.names(in: root), ["わたしのモデル"])
+        let stored = try XCTUnwrap(AvatarModelLibrary.url(named: "わたしのモデル", in: root))
+        XCTAssertEqual(try Data(contentsOf: stored), Data([1, 2, 3, 4]))
+        // 同じ名前のものは、置き換える。置き場の中のファイルを選び直しても、そのまま
+        try Data([9, 9]).write(to: source)
+        try AvatarModelLibrary.importFile(source, into: root)
+        XCTAssertEqual(try Data(contentsOf: stored), Data([9, 9]))
+        XCTAssertEqual(try AvatarModelLibrary.importFile(stored, into: root), "わたしのモデル")
+        XCTAssertEqual(AvatarModelLibrary.names(in: root).count, 1)
+
+        // VRM でないもの、空のもの、リンクは受け付けない
+        let text = base.appendingPathComponent("memo.txt")
+        try Data([1]).write(to: text)
+        XCTAssertThrowsError(try AvatarModelLibrary.importFile(text, into: root))
+        let empty = base.appendingPathComponent("empty.vrm")
+        try Data().write(to: empty)
+        XCTAssertThrowsError(try AvatarModelLibrary.importFile(empty, into: root))
+        let link = base.appendingPathComponent("link.vrm")
+        try files.createSymbolicLink(at: link, withDestinationURL: source)
+        XCTAssertThrowsError(try AvatarModelLibrary.importFile(link, into: root))
+        try files.createSymbolicLink(at: root.appendingPathComponent("outside.vrm"), withDestinationURL: source)
+        XCTAssertEqual(AvatarModelLibrary.names(in: root), ["わたしのモデル"])
+        XCTAssertNil(AvatarModelLibrary.url(named: "outside", in: root))
+        XCTAssertNil(AvatarModelLibrary.url(named: "../わたしのモデル", in: root))
+    }
 }

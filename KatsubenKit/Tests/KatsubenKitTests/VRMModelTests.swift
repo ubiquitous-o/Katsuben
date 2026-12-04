@@ -205,9 +205,46 @@ final class VRMModelTests: XCTestCase {
         guard let folder = env["KATSUBEN_TEST_FBX"], !folder.isEmpty else { throw XCTSkip("KATSUBEN_TEST_FBX が無い") }
         let clips = AvatarMotionLibrary.clips(in: URL(fileURLWithPath: folder, isDirectory: true))
         XCTAssertFalse(clips.isEmpty)
+        try await gestureSheet(clips, file: "vrm-gestures.png")
+    }
+
+    /// アプリに入っている体のアニメーションを、3D モデルに写して描く
+    func testBuiltinGestures() async throws {
+        let wanted = Set((ProcessInfo.processInfo.environment["KATSUBEN_TEST_GESTURES"] ?? "").split(separator: ",").map(String.init))
+        let clips = AvatarMotionLibrary.builtin.filter { wanted.isEmpty || wanted.contains($0.name) }
+        XCTAssertFalse(clips.isEmpty)
+        try await gestureSheet(clips, file: "vrm-builtin.png")
+    }
+
+    /// 手もとの FBX（KATSUBEN_TEST_POSES に、ファイルの場所）の姿勢を、数値で書き出す。姿勢を目で確かめるためのもの
+    func testPrintPoses() throws {
+        guard let path = ProcessInfo.processInfo.environment["KATSUBEN_TEST_POSES"], !path.isEmpty else { throw XCTSkip("KATSUBEN_TEST_POSES が無い") }
+        let url = URL(fileURLWithPath: path)
+        let clip = try XCTUnwrap(FBXAnimation.clip(data: try Data(contentsOf: url), name: url.deletingPathExtension().lastPathComponent))
+        print(String(format: "POSES %@ %.2f s", clip.name, clip.duration))
+        func text(_ v: SIMD3<Float>) -> String { String(format: "(%5.2f,%5.2f,%5.2f)", v.x, v.y, v.z) }
+        let parts: [(String, AvatarMotionBone, SIMD3<Float>)] = [
+            ("LUpArm", .leftUpperArm, SIMD3(1, 0, 0)), ("LLoArm", .leftLowerArm, SIMD3(1, 0, 0)), ("LHand", .leftHand, SIMD3(1, 0, 0)), ("LPalm", .leftHand, SIMD3(0, -1, 0)),
+            ("RUpArm", .rightUpperArm, SIMD3(-1, 0, 0)), ("RLoArm", .rightLowerArm, SIMD3(-1, 0, 0)), ("RHand", .rightHand, SIMD3(-1, 0, 0)), ("RPalm", .rightHand, SIMD3(0, -1, 0)),
+            ("LUpLeg", .leftUpperLeg, SIMD3(0, -1, 0)), ("LLoLeg", .leftLowerLeg, SIMD3(0, -1, 0)), ("LFoot", .leftFoot, SIMD3(0, 0, 1)),
+            ("RUpLeg", .rightUpperLeg, SIMD3(0, -1, 0)), ("RLoLeg", .rightLowerLeg, SIMD3(0, -1, 0)), ("RFoot", .rightFoot, SIMD3(0, 0, 1)),
+            ("HipsUp", .hips, SIMD3(0, 1, 0)), ("HipsFr", .hips, SIMD3(0, 0, 1)), ("ChestUp", .upperChest, SIMD3(0, 1, 0)), ("ChestFr", .upperChest, SIMD3(0, 0, 1)),
+            ("HeadUp", .head, SIMD3(0, 1, 0)), ("HeadFr", .head, SIMD3(0, 0, 1)), ("LIndex", .leftIndexIntermediate, SIMD3(1, 0, 0)), ("LShould", .leftShoulder, SIMD3(1, 0, 0)),
+        ]
+        let steps = 8
+        for (name, bone, axis) in parts {
+            let values = (0...steps).map { clip.pose(at: clip.duration * Double($0) / Double(steps)).worldRotation(bone).act(axis) }
+            print("POSES", name.padding(toLength: 8, withPad: " ", startingAt: 0), values.map(text).joined(separator: " "))
+        }
+        print("POSES hips    ", (0...steps).map { text(clip.pose(at: clip.duration * Double($0) / Double(steps)).hips) }.joined(separator: " "))
+    }
+
+    /// アニメーションごとに 1 段、はじめから終わりまでを 7 枚に分けて描く。KATSUBEN_TEST_OUT があれば、絵を書き出す
+    private func gestureSheet(_ clips: [AvatarMotionClip], file: String, columns: Int = 7) async throws {
+        let env = ProcessInfo.processInfo.environment
         let url = env["KATSUBEN_TEST_VRM"].map { URL(fileURLWithPath: $0) } ?? AvatarSample.available.first?.url
         let model = try await AvatarModel.load(url: try XCTUnwrap(url))
-        let width = 220, height = 360, columns = 7
+        let width = 220, height = 360
         var rows: [[CIImage]] = []
         for clip in clips {
             var row: [CIImage] = []
@@ -237,7 +274,7 @@ final class VRMModelTests: XCTestCase {
             let rect = CGRect(x: 0, y: 0, width: columns * width, height: rows.count * height)
             image = image.composited(over: CIImage(color: CIColor(red: 0.35, green: 0.45, blue: 0.4)).cropped(to: rect))
             let cg = try XCTUnwrap(KatsubenCompositor.context.createCGImage(image, from: rect))
-            try XCTUnwrap(NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: out).appendingPathComponent("vrm-gestures.png"))
+            try XCTUnwrap(NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: out).appendingPathComponent(file))
             print("CLIPS", clips.map(\.name))
         }
     }

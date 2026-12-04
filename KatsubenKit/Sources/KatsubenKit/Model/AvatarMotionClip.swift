@@ -173,6 +173,8 @@ public struct AvatarMotionClip: Equatable, Sendable, Identifiable {
 
     /// どんな場面で使うか
     public enum Category: String, CaseIterable, Sendable {
+        /// 話していないあいだの立ち姿
+        case idle
         /// 話しているあいだの身ぶり
         case talk
         /// あいさつ（手を振る、おじぎ）
@@ -194,6 +196,7 @@ public struct AvatarMotionClip: Equatable, Sendable, Identifiable {
 
         public var label: String {
             switch self {
+            case .idle: L("待機", "Idle")
             case .talk: L("会話", "Talking")
             case .greeting: L("あいさつ", "Greeting")
             case .agree: L("同意", "Agreeing")
@@ -224,6 +227,7 @@ public struct AvatarMotionClip: Equatable, Sendable, Identifiable {
             if has(["dismiss", "angry", "anger", "annoy", "refus", "reject", "shak", "disagree", "否定", "怒"]) || words.contains("no") { return .dismiss }
             if has(["sad", "cry", "defeat", "disappoint", "depress", "悲"]) { return .sad }
             if has(["forward", "point", "present", "explain", "show", "説明"]) { return .present }
+            if has(["idle", "breath", "待機"]), !has(["talk", "speak", "convers"]) { return .idle }
             return .talk
         }
     }

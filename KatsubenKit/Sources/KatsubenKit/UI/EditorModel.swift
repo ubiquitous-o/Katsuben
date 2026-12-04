@@ -49,6 +49,8 @@ public final class EditorModel: ObservableObject {
     @Published var avatarModelError: String?
     /// この Mac に読み込んであるキャラ素材の名前
     @Published private(set) var avatarCharacterNames: [String] = []
+    /// この Mac に読み込んである 3D モデルの名前
+    @Published private(set) var avatarModelNames: [String] = []
     /// いま使っているキャラ素材（部品の目録）。素材が無ければ nil
     @Published private(set) var avatarCharacter: AvatarCharacter?
     /// アバターに写すために、カメラ映像の人の動きを調べている最中の進み具合（0...1）。調べていなければ nil
@@ -253,7 +255,7 @@ public final class EditorModel: ObservableObject {
 
     /// いまの内容で、1 フレームを描くのに必要な情報をまとめる
     private func makeState() -> RenderState {
-        RenderState(manifest: manifest, events: events, directory: url, voice: voiceLevels, model: avatarModel, character: avatarCharacter, body: avatarBody, motions: avatarMotions)
+        RenderState(manifest: manifest, events: events, directory: url, voice: voiceLevels, model: avatarModel, character: avatarCharacter, body: avatarBody, motions: AvatarMotionLibrary.merged(imported: avatarMotions))
     }
 
     /// 止まっているときに、今のフレームを描き直させる
@@ -556,13 +558,44 @@ public final class EditorModel: ObservableObject {
         manifest.avatar = avatar
     }
 
-    /// 3D モデル（VRM）を選ぶ。選んだファイルは、プロジェクトのフォルダにコピーする
+    /// 3D モデル（VRM）を選ぶ。選んだファイルは、この Mac のモデル置き場と、プロジェクトのフォルダにコピーする。
+    /// 元のファイルを動かしたり消したりしても、プロジェクトは動き、モデルは次からも一覧で選べる
     func chooseAvatarModel() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [UTType(filenameExtension: "vrm") ?? .data]
         panel.allowsMultipleSelection = false
         panel.message = L("アバターに使用する 3D モデル（VRM 形式）を選択してください。", "Choose the 3D model (VRM format) to use for the avatar.")
         guard panel.runModal() == .OK, let source = panel.url else { return }
+        // 置き場に置けなくても、このプロジェクトでは使えるようにする
+        _ = try? AvatarModelLibrary.importFile(source)
+        refreshAvatarModels()
+        useAvatarModel(at: source)
+    }
+
+    /// この Mac に読み込んである 3D モデルの一覧を、調べ直す
+    func refreshAvatarModels() {
+        avatarModelNames = AvatarModelLibrary.names()
+    }
+
+    /// この Mac に読み込んである 3D モデルを使う
+    func useAvatarModel(named name: String) {
+        guard let source = AvatarModelLibrary.url(named: name) else {
+            refreshAvatarModels()
+            notice = L("3D モデルが見つかりません。", "The 3D model could not be found.")
+            return
+        }
+        useAvatarModel(at: source)
+    }
+
+    /// モデル置き場を Finder で開く。モデルの削除は、利用者が Finder で行う
+    func revealAvatarModels() {
+        let folder = AvatarModelLibrary.directory
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(folder)
+    }
+
+    /// source の 3D モデルを、プロジェクトのフォルダにコピーして使う
+    private func useAvatarModel(at source: URL) {
         let folder = project.avatarDirectory
         let target = folder.appendingPathComponent(Project.avatarModelFileName)
         do {

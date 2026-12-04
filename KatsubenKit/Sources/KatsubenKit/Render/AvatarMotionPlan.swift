@@ -1,9 +1,9 @@
 import Foundation
 import simd
 
-/// 体のアニメーションの予定表。話しているあいだに、読み込んだアニメーションを順に付ける。
+/// 体のアニメーションの予定表。話しているあいだに、会話のアニメーションを順に付ける。
 /// 字幕の言葉に合うもの（あいさつ、うなずき、驚きなど）があれば、その言葉の所で使う。
-/// 話していないあいだは、何も付けない（ふだんの立ち姿になる）。
+/// 話していないあいだは、待機のアニメーションを繰り返す（待機のアニメーションが無ければ、何も付けない）。
 /// 同じ声・字幕・アニメーションからは、いつも同じ予定表ができる（編集画面と書き出しで同じ絵にするため）
 public struct AvatarMotionPlan: Sendable {
     struct Item: Equatable, Sendable {
@@ -20,6 +20,8 @@ public struct AvatarMotionPlan: Sendable {
 
     public let clips: [AvatarMotionClip]
     private(set) var items: [Item] = []
+    /// 待機のアニメーション（clips の中の位置）
+    private(set) var idle: Int?
 
     /// アニメーションどうしを、なめらかにつなぐ時間
     static let fade = 0.4
@@ -32,6 +34,7 @@ public struct AvatarMotionPlan: Sendable {
         let clips = clips.filter { $0.frames >= 2 && $0.duration >= 0.5 }
         guard !clips.isEmpty, duration.isFinite, duration > 0 else { return nil }
         self.clips = clips
+        idle = clips.firstIndex { $0.category == .idle }
 
         // 話しているひと続きを探す。短い間（息つぎ）は、つなげる
         let step = 0.05
@@ -53,12 +56,16 @@ public struct AvatarMotionPlan: Sendable {
             }
         }
         spans = spans.filter { $0.end - $0.start >= 0.35 }.map { (max($0.start - 0.2, 0), $0.end) }
-        guard !spans.isEmpty else { return nil }
 
-        // 場面ごとのアニメーション
+        // 場面ごとのアニメーション。待機のものは、話しているあいだには使わない
         var pools: [AvatarMotionClip.Category: [Int]] = [:]
-        for (index, clip) in clips.enumerated() { pools[clip.category, default: []].append(index) }
-        let talkPool = pools[.talk] ?? Array(clips.indices)
+        for (index, clip) in clips.enumerated() where clip.category != .idle { pools[clip.category, default: []].append(index) }
+        let talkPool = pools[.talk] ?? clips.indices.filter { clips[$0].category != .idle }
+        // 話していない（または会話のアニメーションが無い）なら、待機だけ
+        guard !spans.isEmpty, !talkPool.isEmpty else {
+            if idle == nil { return nil }
+            return
+        }
 
         // 字幕ごとの場面。話しているあいだの身ぶりで足りるものは nil
         let cues: [(start: Double, end: Double, category: AvatarMotionClip.Category)] = captions
@@ -153,24 +160,48 @@ public struct AvatarMotionPlan: Sendable {
         return low > 0 ? low - 1 : nil
     }
 
-    /// time の姿勢。アニメーションを付けていない時刻は nil
-    public func pose(at time: Double) -> AvatarMotionPose? {
+    /// time の、待機の姿勢。待機のアニメーションを、繰り返して使う。無ければ nil
+    public func idlePose(at time: Double) -> AvatarMotionPose? {
+        guard time.isFinite, let idle else { return nil }
+        let clip = clips[idle]
+        let length = clip.duration
+        guard length > 0 else { return nil }
+        var local = time.truncatingRemainder(dividingBy: length)
+        if local < 0 { local += length }
+        return clip.pose(at: local)
+    }
+
+    /// time に付けている、話しているあいだのアニメーションと、その強さ
+    private func talking(at time: Double) -> (index: Int, weight: Double)? {
         guard time.isFinite, let index = index(at: time) else { return nil }
         let item = items[index]
         let weight = Self.smooth((time - item.spanStart) / Self.enter) * (1 - Self.smooth((time - item.spanEnd) / Self.leave))
-        guard weight > 0.0005 else { return nil }
+        return weight > 0.0005 ? (index, weight) : nil
+    }
+
+    /// time の姿勢。話しているあいだは会話のアニメーション、そのほかは待機。どちらも無い時刻は nil
+    public func pose(at time: Double) -> AvatarMotionPose? {
+        let base = idlePose(at: time)
+        guard let (index, weight) = talking(at: time) else { return base }
+        let item = items[index]
         var pose = clips[item.clip].pose(at: time - item.start)
         if !item.first, index > 0, time - item.start < Self.fade {
             let before = items[index - 1]
             pose = .blend(clips[before.clip].pose(at: time - before.start), pose, Float(Self.smooth((time - item.start) / Self.fade)))
         }
-        pose.weight = Float(weight)
+        if let base {
+            // 待機の姿勢から、なめらかに移る
+            pose = .blend(base, pose, Float(weight))
+            pose.weight = 1
+        } else {
+            pose.weight = Float(weight)
+        }
         return pose
     }
 
-    /// time に付けているアニメーションの名前
+    /// time に付けている、話しているあいだのアニメーションの名前。待機のあいだは nil
     public func clipName(at time: Double) -> String? {
-        guard let index = index(at: time), pose(at: time) != nil else { return nil }
+        guard let (index, _) = talking(at: time) else { return nil }
         return clips[items[index].clip].name
     }
 

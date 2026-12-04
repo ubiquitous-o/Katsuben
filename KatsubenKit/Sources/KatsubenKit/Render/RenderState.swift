@@ -56,7 +56,7 @@ public struct RenderState: Sendable {
     public var avatarModel: (any AvatarModelSource)?
     /// カメラ映像から読み取った姿勢。カメラ映像の動きを写さない（またはまだ調べ終えていない）なら nil
     public var avatarBody: AvatarBodyTrack?
-    /// 3D モデルの、体のアニメーションの予定表。自動で動かさない（または体のアニメーションを読み込んでいない）なら nil
+    /// 3D モデルの、体のアニメーションの予定表。自動で動かさない（または体のアニメーションを渡されていない）なら nil
     public var avatarMotion: AvatarMotionPlan?
 
     /// directory はプロジェクトのフォルダ。ワイプの背景画像を探すのに使う。
@@ -64,7 +64,7 @@ public struct RenderState: Sendable {
     /// model は読み込み済みの 3D モデル。3D モデルのアバターを出すときだけ使う。
     /// character は調べ終えたキャラ素材。キャラ素材のアバターを出すときだけ使う。
     /// body はカメラ映像から読み取った姿勢。カメラ映像の動きを写すときだけ使う。
-    /// motions は読み込んだ体のアニメーション。3D モデルを自動で動かすときだけ使う
+    /// motions は体のアニメーション（アプリに入っているものと、読み込んだもの）。3D モデルを自動で動かすときだけ使う
     public init(manifest: ProjectManifest, events: RecordedEvents, directory: URL? = nil, voice: VoiceLevels? = nil, model: (any AvatarModelSource)? = nil, character: AvatarCharacter? = nil, body: AvatarBodyTrack? = nil, motions: [AvatarMotionClip] = []) {
         self.manifest = manifest
         self.events = events

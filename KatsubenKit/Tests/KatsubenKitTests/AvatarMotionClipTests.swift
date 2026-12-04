@@ -42,6 +42,8 @@ final class AvatarMotionClipTests: XCTestCase {
         XCTAssertEqual(AvatarMotionClip.Category.guess(name: "Crazy Gesture"), .surprise)
         XCTAssertEqual(AvatarMotionClip.Category.guess(name: "Dismissing Gesture"), .dismiss)
         XCTAssertEqual(AvatarMotionClip.Category.guess(name: "なにか"), .talk)
+        XCTAssertEqual(AvatarMotionClip.Category.guess(name: "Standing Idle"), .idle)
+        XCTAssertEqual(AvatarMotionClip.Category.guess(name: "Idle Talking"), .talk)
     }
 
     /// 予定表：話しているあいだにだけ付け、字幕の言葉に合うものを使い、いつも同じ結果になる
@@ -106,6 +108,94 @@ final class AvatarMotionClipTests: XCTestCase {
         XCTAssertEqual(AvatarMotionPlan.category(text: "こちらをご覧ください"), .present)
         XCTAssertEqual(AvatarMotionPlan.category(text: "いいえ、違います"), .dismiss)
         XCTAssertNil(AvatarMotionPlan.category(text: "設定を開きます"))
+    }
+
+    /// アプリに入っているアニメーション：待機と、どの場面のものもある。姿勢の数値はまともで、
+    /// 待機は切れ目なく繰り返せ、ほかの動きは立ち姿から始まって立ち姿に戻る
+    func testBuiltin() throws {
+        let clips = AvatarMotionLibrary.builtin
+        XCTAssertEqual(Set(clips.map(\.category)), Set(AvatarMotionClip.Category.allCases))
+        XCTAssertEqual(Set(clips.map(\.name)).count, clips.count)
+        let idle = try XCTUnwrap(clips.first { $0.category == .idle })
+        func close(_ a: AvatarMotionPose, _ b: AvatarMotionPose, _ message: String) {
+            for (x, y) in zip(a.rotations, b.rotations) { XCTAssertGreaterThan(abs(simd_dot(x, y)), 0.9999, message) }
+            XCTAssertLessThan(simd_length(a.hips - b.hips), 0.001, message)
+        }
+        for clip in clips {
+            XCTAssertGreaterThanOrEqual(clip.duration, 1.5, clip.name)
+            for step in 0...20 {
+                let pose = clip.pose(at: clip.duration * Double(step) / 20)
+                for q in pose.rotations {
+                    XCTAssertTrue(q.vector.x.isFinite && q.vector.y.isFinite && q.vector.z.isFinite && q.vector.w.isFinite, clip.name)
+                    XCTAssertEqual(simd_length(q.vector), 1, accuracy: 0.001, clip.name)
+                }
+                XCTAssertLessThan(simd_length(pose.hips), 0.2, clip.name)
+                // ひざは、前へだけ曲がる
+                XCTAssertGreaterThan(pose.worldRotation(.leftLowerLeg).act(SIMD3(0, -1, 0)).y, -1.001, clip.name)
+                XCTAssertLessThan(pose.worldRotation(.leftUpperLeg).act(SIMD3(0, -1, 0)).y, -0.8, clip.name)
+            }
+            close(clip.pose(at: 0), idle.pose(at: 0), "\(clip.name)：立ち姿から始まる")
+            if clip.category != .idle {
+                close(clip.pose(at: clip.duration), idle.pose(at: clip.duration), "\(clip.name)：立ち姿に戻る")
+            }
+        }
+        // 待機は、はじめと終わりが同じ姿勢。腕は下がっていて、少しだけ動く
+        close(idle.pose(at: 0), idle.pose(at: idle.duration), "待機は切れ目なく繰り返せる")
+        XCTAssertLessThan(idle.pose(at: 1).worldRotation(.leftUpperArm).act(SIMD3(1, 0, 0)).y, -0.9)
+        XCTAssertLessThan(abs(simd_dot(idle.pose(at: 0).rotation(.leftUpperArm), idle.pose(at: 0.75).rotation(.leftUpperArm))), 0.9999999)
+
+        func named(_ name: String) throws -> AvatarMotionClip { try XCTUnwrap(clips.first { $0.name == name }) }
+        // 手を振る：右の前腕が上を向き、手のひらが前を向く
+        let wave = try named("Wave").pose(at: 1.1)
+        XCTAssertGreaterThan(wave.worldRotation(.rightLowerArm).act(SIMD3(-1, 0, 0)).y, 0.7)
+        XCTAssertGreaterThan(wave.worldRotation(.rightHand).act(SIMD3(0, -1, 0)).z, 0.5)
+        XCTAssertLessThan(wave.worldRotation(.leftLowerArm).act(SIMD3(1, 0, 0)).y, -0.8)
+        // おじぎ：上半身が前へ倒れる
+        XCTAssertGreaterThan(try named("Bow").pose(at: 1).worldRotation(.upperChest).act(SIMD3(0, 1, 0)).z, 0.3)
+        // うなずく：頭が前へ倒れる
+        XCTAssertGreaterThan(try named("Nod").pose(at: 0.3).worldRotation(.head).act(SIMD3(0, 1, 0)).z, 0.15)
+        // 示す：両手が前へ出て、手のひらが上を向く
+        let present = try named("Present").pose(at: 1.25)
+        XCTAssertGreaterThan(present.worldRotation(.leftLowerArm).act(SIMD3(1, 0, 0)).z, 0.8)
+        XCTAssertGreaterThan(present.worldRotation(.leftHand).act(SIMD3(0, -1, 0)).y, 0.5)
+        XCTAssertGreaterThan(present.worldRotation(.rightHand).act(SIMD3(0, -1, 0)).y, 0.5)
+    }
+
+    /// 待機：話していないあいだは待機の動きを繰り返し、話し始めと話し終わりは、待機からなめらかに移る。
+    /// 読み込んだアニメーションがある場面では、読み込んだものを使う
+    func testIdle() throws {
+        let builtin = AvatarMotionLibrary.builtin
+        let count = Int(40 * VoiceLevels.rate)
+        let values = (0..<count).map { i -> Float in (8.0...20.0).contains(Double(i) / VoiceLevels.rate) ? 0.2 : 0.001 }
+        let captions = [CaptionSegment(start: 8, end: 12, text: "こんにちは。"), CaptionSegment(start: 12, end: 20, text: "設定を開きます。")]
+        let track = AvatarTrack(levels: VoiceLevels(values: values), duration: 40, sensitivity: 0.5, captions: captions)
+        let plan = try XCTUnwrap(AvatarMotionPlan(clips: builtin, track: track, captions: captions, duration: 40))
+        let idle = try XCTUnwrap(builtin.first { $0.category == .idle })
+
+        // 話していないあいだは、待機。繰り返して使う
+        XCTAssertNil(plan.clipName(at: 2))
+        XCTAssertEqual(try XCTUnwrap(plan.pose(at: 2)), idle.pose(at: 2))
+        XCTAssertEqual(try XCTUnwrap(plan.pose(at: 2)).weight, 1)
+        XCTAssertEqual(try XCTUnwrap(plan.pose(at: 31)), idle.pose(at: 31 - 5 * idle.duration))
+        XCTAssertEqual(plan.idlePose(at: 2), plan.idlePose(at: 2 + idle.duration))
+        // 話しているあいだは、会話やあいさつの動き。待機の動きは使わない
+        let names = Set(plan.schedule.map(\.name))
+        XCTAssertFalse(names.contains(idle.name))
+        XCTAssertTrue(["Wave", "Bow"].contains(try XCTUnwrap(plan.clipName(at: 9))))
+        XCTAssertTrue(plan.schedule.contains { $0.name.hasPrefix("Talk") })
+        // 話し始めは、待機の姿勢から少しずつ移る（重さはいつも 1）
+        XCTAssertEqual(try XCTUnwrap(plan.pose(at: 7.85)).weight, 1)
+        // 声が無くても、待機は付く
+        let silent = try XCTUnwrap(AvatarMotionPlan(clips: builtin, track: .still, captions: [], duration: 40))
+        XCTAssertTrue(silent.schedule.isEmpty)
+        XCTAssertEqual(try XCTUnwrap(silent.pose(at: 3)), idle.pose(at: 3))
+
+        // 読み込んだものがある場面は、読み込んだものだけを使う。無い場面は、アプリに入っているもの
+        let imported = [AvatarMotionClip(name: "Waving", poses: [AvatarMotionPose](repeating: AvatarMotionPose(), count: 60))]
+        let merged = AvatarMotionLibrary.merged(imported: imported)
+        XCTAssertEqual(merged.filter { $0.category == .greeting }.map(\.name), ["Waving"])
+        XCTAssertEqual(Set(merged.map(\.category)), Set(AvatarMotionClip.Category.allCases))
+        XCTAssertEqual(AvatarMotionLibrary.merged(imported: []), builtin)
     }
 
     func testBrokenFiles() {
