@@ -61,69 +61,124 @@ public struct ZoomTimeline: Sendable {
     }
 }
 
-/// カーソルがしばらく同じ場所にとどまった区間を見つけて、そこへのズームを作る
+/// 自動ズーム。「ここを見てほしい」という操作を見つけて、そこへのズームを作る。
+/// きっかけは 2 つ：クリック（押す少し前から寄る）と、カーソルを小さく回す・振る動き。
+/// カーソルが止まっているだけでは、ズームしない
 public enum AutoZoom {
-    public static func generate(events: RecordedEvents, duration: Double, params: AutoZoomParams, transition: Double) -> [ZoomSegment] {
-        let samples = events.mouse
-        guard !samples.isEmpty, duration > 0 else { return [] }
-        let limit = max(0.005, params.radius) * 2
-        let minLength = max(params.dwell, transition * 1.5)
+    /// ズームのきっかけになった操作 1 つ
+    struct Trigger: Equatable {
+        var start: Double
+        var end: Double
+        var x: Double
+        var y: Double
+    }
 
+    public static func generate(events: RecordedEvents, duration: Double, params: AutoZoomParams, transition: Double) -> [ZoomSegment] {
+        guard duration > 0 else { return [] }
+        var triggers: [Trigger] = []
+        if params.onClick {
+            // 録画対象の外（別のウィンドウ上など）のクリックでは、ズームしない
+            for click in events.clicks where click.t >= 0 && click.t <= duration && inside(click.x, click.y) {
+                triggers.append(Trigger(start: click.t, end: click.t, x: click.x, y: click.y))
+            }
+        }
+        if params.onWiggle {
+            triggers += wiggles(events.mouse).filter { $0.start <= duration }
+        }
+        triggers.sort { $0.start < $1.start }
+
+        let scale = max(1, params.scale)
+        // 操作の少し前に寄り終わる。操作のあと hold 秒は寄ったままにして、それから引く
+        let lead = max(0, transition) + 0.15
+        let tail = max(0, params.hold) + max(0, transition)
         var result: [ZoomSegment] = []
-        var i = 0
-        while i < samples.count {
-            var minX = samples[i].x, maxX = samples[i].x
-            var minY = samples[i].y, maxY = samples[i].y
-            var sumX = 0.0, sumY = 0.0, weight = 0.0
-            var j = i
-            // i から始めて、範囲内に収まるあいだ伸ばす
-            while j + 1 < samples.count {
-                let n = samples[j + 1]
-                let nMinX = min(minX, n.x), nMaxX = max(maxX, n.x)
-                let nMinY = min(minY, n.y), nMaxY = max(maxY, n.y)
-                if nMaxX - nMinX > limit || nMaxY - nMinY > limit { break }
-                // サンプル j の位置に、次のサンプルまでとどまっていた
-                let dt = n.t - samples[j].t
-                sumX += samples[j].x * dt
-                sumY += samples[j].y * dt
-                weight += dt
-                minX = nMinX; maxX = nMaxX; minY = nMinY; maxY = nMaxY
+        // 直前のズームに入れた操作のうち、最後のものが終わった時刻
+        var lastAction = 0.0
+        for trigger in triggers {
+            let start = max(0, trigger.start - lead)
+            let end = min(duration, trigger.end + tail)
+            guard end - start > 0.2 else { continue }
+            defer { lastAction = max(lastAction, trigger.end) }
+            guard var last = result.last, start <= last.end + max(1.0, transition * 2) else {
+                result.append(ZoomSegment(start: start, end: end, scale: scale, centerX: trigger.x, centerY: trigger.y, auto: true))
+                continue
+            }
+            // 前のズームの最中か、終わってすぐ：いったん引かずに続ける
+            let view = ZoomState(scale: last.scale, center: CGPoint(x: last.centerX, y: last.centerY)).cropRect
+            let margin = view.width * 0.12
+            // 前の操作が済んでから移動を始める
+            let cut = min(max(start, lastAction + 0.15), trigger.start)
+            if view.insetBy(dx: margin, dy: margin).contains(CGPoint(x: trigger.x, y: trigger.y)) || cut - last.start < 0.1 {
+                // いま映っている範囲の中：そのまま延ばす
+                last.end = max(last.end, end)
+                result[result.count - 1] = last
+            } else {
+                // 範囲の外：横へ移動する
+                last.end = cut
+                result[result.count - 1] = last
+                result.append(ZoomSegment(start: cut, end: max(end, cut + 0.2), scale: scale, centerX: trigger.x, centerY: trigger.y, auto: true))
+            }
+        }
+        return result
+    }
+
+    private static func inside(_ x: Double, _ y: Double) -> Bool {
+        x >= 0 && x <= 1 && y >= 0 && y <= 1
+    }
+
+    /// カーソルを小さな範囲で回す・振る動き（「ここ」と示す動き）を見つける。
+    /// 1 秒ほどのあいだに、動いた範囲の差し渡しの何倍も動いていれば、それとみなす。
+    /// まっすぐ動かしただけ、ゆっくり動かしただけ、止まっているときの小さな揺れは当てはまらない
+    static func wiggles(_ samples: [MouseSample]) -> [Trigger] {
+        /// 見る時間の幅（秒）
+        let window = 1.0
+        /// 動いた範囲の差し渡しの下限と、縦横の上限（録画対象に対する割合）
+        let minSize = 0.02, maxSize = 0.22
+        /// 差し渡しの何倍動いたら、回した・振ったとみなすか
+        let turns = 3.0
+
+        func distance(_ a: MouseSample, _ b: MouseSample) -> Double { hypot(b.x - a.x, b.y - a.y) }
+
+        // 当てはまった範囲（サンプルの番号）。重なるものは 1 つにする
+        var spans: [(first: Int, last: Int)] = []
+        var j = 0
+        var path = 0.0
+        for i in samples.indices {
+            if j < i {
+                j = i
+                path = 0
+            }
+            while j + 1 < samples.count, samples[j + 1].t - samples[i].t <= window {
+                path += distance(samples[j], samples[j + 1])
                 j += 1
             }
-            let start = samples[i].t
-            let end = j + 1 < samples.count ? samples[j + 1].t : duration
-            let tail = max(0, end - samples[j].t)
-            sumX += samples[j].x * tail
-            sumY += samples[j].y * tail
-            weight += tail
-            if end - start >= minLength, weight > 0 {
-                let cx = sumX / weight
-                let cy = sumY / weight
-                // 録画対象の外（別のウィンドウ上など）にいるときはズームしない
-                if cx >= 0, cx <= 1, cy >= 0, cy <= 1 {
-                    result.append(ZoomSegment(start: max(0, start), end: min(duration, end), scale: params.scale, centerX: cx, centerY: cy, auto: true))
+            if samples[j].t - samples[i].t >= window * 0.6 {
+                var minX = samples[i].x, maxX = minX, minY = samples[i].y, maxY = minY
+                for k in i...j {
+                    minX = min(minX, samples[k].x); maxX = max(maxX, samples[k].x)
+                    minY = min(minY, samples[k].y); maxY = max(maxY, samples[k].y)
+                }
+                let size = hypot(maxX - minX, maxY - minY)
+                if size >= minSize, max(maxX - minX, maxY - minY) <= maxSize, path >= turns * size {
+                    if let last = spans.last, i <= last.last {
+                        spans[spans.count - 1].last = max(last.last, j)
+                    } else {
+                        spans.append((i, j))
+                    }
                 }
             }
-            i = j + 1
+            if i < j { path -= distance(samples[i], samples[i + 1]) }
         }
 
-        // すぐ次のズームが続くときは、いったん引かずにつなげる
-        var merged: [ZoomSegment] = []
-        for seg in result {
-            if var last = merged.last, seg.start - last.end < max(1.0, transition * 2) {
-                let near = abs(last.centerX - seg.centerX) < params.radius && abs(last.centerY - seg.centerY) < params.radius
-                if near {
-                    last.end = seg.end
-                    merged[merged.count - 1] = last
-                } else {
-                    last.end = seg.start
-                    merged[merged.count - 1] = last
-                    merged.append(seg)
-                }
-            } else {
-                merged.append(seg)
+        return spans.compactMap { span in
+            var minX = samples[span.first].x, maxX = minX, minY = samples[span.first].y, maxY = minY
+            for k in span.first...span.last {
+                minX = min(minX, samples[k].x); maxX = max(maxX, samples[k].x)
+                minY = min(minY, samples[k].y); maxY = max(maxY, samples[k].y)
             }
+            let x = (minX + maxX) / 2, y = (minY + maxY) / 2
+            guard inside(x, y) else { return nil }
+            return Trigger(start: samples[span.first].t, end: samples[span.last].t, x: x, y: y)
         }
-        return merged
     }
 }

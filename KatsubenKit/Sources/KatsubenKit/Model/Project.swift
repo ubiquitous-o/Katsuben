@@ -267,13 +267,28 @@ public struct ZoomSegment: Codable, Equatable, Identifiable, Sendable {
 }
 
 public struct AutoZoomParams: Codable, Equatable, Sendable {
-    /// カーソルがこの秒数以上とどまったらズームする
-    public var dwell: Double = 1.2
-    /// 「とどまった」とみなす範囲（録画対象の幅に対する割合）
-    public var radius: Double = 0.07
+    /// クリックした場所へ、押す少し前からズームする
+    public var onClick: Bool = true
+    /// カーソルを小さく回したり振ったりして示した場所へズームする
+    public var onWiggle: Bool = true
+    /// きっかけの操作のあと、ズームしたままにする秒数
+    public var hold: Double = 1.5
     public var scale: Double = 2.0
 
     public init() {}
+
+    enum CodingKeys: String, CodingKey {
+        case onClick, onWiggle, hold, scale
+    }
+
+    /// 無い項目は既定値にする。以前のプロジェクト（カーソルが止まった場所へズームしていた）も読める
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        onClick = try c.decodeIfPresent(Bool.self, forKey: .onClick) ?? true
+        onWiggle = try c.decodeIfPresent(Bool.self, forKey: .onWiggle) ?? true
+        hold = try c.decodeIfPresent(Double.self, forKey: .hold) ?? 1.5
+        scale = try c.decodeIfPresent(Double.self, forKey: .scale) ?? 2.0
+    }
 }
 
 public struct ZoomSettings: Codable, Equatable, Sendable {
@@ -403,7 +418,8 @@ public enum CreditTiming: String, Codable, CaseIterable, Sendable {
 
 /// 声のクレジット（例：VOICEVOX:ずんだもん）を動画の中に入れる設定
 public struct CreditSettings: Codable, Equatable, Sendable {
-    public var enabled: Bool = true
+    /// 既定では入れない。入れないときは、概要欄などに書くよう画面で案内する
+    public var enabled: Bool = false
     public var anchor: OverlayAnchor = .topLeft
     public var timing: CreditTiming = .always
     /// 空なら、選んでいる声から自動で決める

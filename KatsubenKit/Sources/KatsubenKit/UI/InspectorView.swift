@@ -131,11 +131,12 @@ struct InspectorView: View {
                 SliderRow(title: L("所要時間", "Duration"), value: $model.manifest.zoom.transition, range: 0.15...1.5) { String(format: L("%.2f 秒", "%.2f s"), $0) }
             }
             Section(L("自動ズーム", "Auto Zoom")) {
-                Text(L("カーソルが一定時間とどまった位置を検出し、ズームを追加します。", "Detects where the cursor stays for a while and adds a zoom there."))
+                Text(L("クリックした位置と、カーソルを小さく回したり振ったりして示した位置に、ズームを追加します。変更は「自動ズームを再生成」で反映されます。", "Adds zooms where you click and where you point by circling or shaking the cursor. Use Regenerate Auto Zoom to apply changes."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                SliderRow(title: L("静止時間", "Dwell Time"), value: $model.manifest.zoom.auto.dwell, range: 0.5...5) { String(format: L("%.1f 秒", "%.1f s"), $0) }
-                SliderRow(title: L("検出範囲", "Detection Radius"), value: $model.manifest.zoom.auto.radius, range: 0.02...0.2, format: percent)
+                Toggle(L("クリックした位置", "Where You Click"), isOn: $model.manifest.zoom.auto.onClick)
+                Toggle(L("カーソルで示した位置", "Where You Point with the Cursor"), isOn: $model.manifest.zoom.auto.onWiggle)
+                SliderRow(title: L("保持時間", "Hold Time"), value: $model.manifest.zoom.auto.hold, range: 0.5...5) { String(format: L("%.1f 秒", "%.1f s"), $0) }
                 SliderRow(title: L("倍率", "Scale"), value: $model.manifest.zoom.auto.scale, range: 1.2...4) { String(format: "×%.1f", $0) }
                 HStack {
                     Button(L("自動ズームを再生成", "Regenerate Auto Zoom")) { model.regenerateAutoZoom() }
