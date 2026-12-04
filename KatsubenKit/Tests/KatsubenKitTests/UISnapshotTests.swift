@@ -93,11 +93,37 @@ final class UISnapshotTests: XCTestCase {
         let from = CGPoint(x: 450, y: 380)
         let to = CGRect(x: 450 - RecordingHUD.size.width / 2, y: 12, width: RecordingHUD.size.width, height: RecordingHUD.size.height)
         let landing = ZStack {
-            ForEach([0.0, 0.3, 0.6, 0.85, 1.0], id: \.self) { CountdownLandingShape(progress: $0, from: from, to: to) }
+            // 同じ時間の間隔で並べる。緩急があるので、はじめと終わりは詰まり、中ほどは離れる
+            ForEach([0.0, 0.2, 0.4, 0.6, 0.8, 1.0], id: \.self) { CountdownLandingShape(progress: $0, from: from, to: to) }
         }
         .frame(width: canvas.width, height: canvas.height)
         .background(Color(white: 0.75))
         try snapshot(landing, size: canvas, to: URL(fileURLWithPath: outPath).appendingPathComponent("ui-countdown-landing.png"))
+    }
+
+    /// カウントダウンから操作パネルへの動きの緩急（イーズイン・アウト）
+    func testCountdownLandingEase() {
+        XCTAssertEqual(CountdownLanding.ease(0), 0, accuracy: 1e-9)
+        XCTAssertEqual(CountdownLanding.ease(0.5), 0.5, accuracy: 1e-9)
+        XCTAssertEqual(CountdownLanding.ease(1), 1, accuracy: 1e-9)
+        // 範囲の外は、端の値になる
+        XCTAssertEqual(CountdownLanding.ease(-1), 0, accuracy: 1e-9)
+        XCTAssertEqual(CountdownLanding.ease(2), 1, accuracy: 1e-9)
+        // はじめと終わりの 2 割では、ほとんど進まない。中ほどの 2 割で大きく進む
+        let head = CountdownLanding.ease(0.2)
+        let middle = CountdownLanding.ease(0.6) - CountdownLanding.ease(0.4)
+        let tail = 1 - CountdownLanding.ease(0.8)
+        XCTAssertLessThan(head, 0.05)
+        XCTAssertLessThan(tail, 0.05)
+        XCTAssertGreaterThan(middle, 0.45)
+        XCTAssertEqual(head, tail, accuracy: 1e-9, "動き出しと止まり方は対称")
+        // 戻ることはない
+        var last: CGFloat = 0
+        for i in 0...100 {
+            let v = CountdownLanding.ease(CGFloat(i) / 100)
+            XCTAssertGreaterThanOrEqual(v, last)
+            last = v
+        }
     }
 
     /// カウントダウンと操作パネルを置く場所の計算

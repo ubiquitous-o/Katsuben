@@ -457,7 +457,14 @@ struct CountdownLanding: View {
     let from: CGPoint
     let to: CGRect
 
-    static let duration = 0.6
+    static let duration = 0.75
+
+    /// 動きの緩急（イーズイン・アウト）。ゆっくり動き出して、中ほどで速くなり、ゆっくり止まる。
+    /// 入れるのは時間の進み（0...1）、返すのは動きの進み（0...1）
+    static func ease(_ x: CGFloat) -> CGFloat {
+        let x = min(max(x, 0), 1)
+        return x < 0.5 ? 4 * x * x * x : 1 - pow(2 - 2 * x, 3) / 2
+    }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var progress: CGFloat = 0
@@ -465,13 +472,15 @@ struct CountdownLanding: View {
     var body: some View {
         CountdownLandingShape(progress: progress, from: from, to: to)
             .onAppear {
-                // 「視差効果を減らす」では、動かさずに操作パネルの場所へ切り替える
-                withAnimation(reduceMotion ? .linear(duration: 0.01) : .easeInOut(duration: Self.duration)) { progress = 1 }
+                // 「視差効果を減らす」では、動かさずに操作パネルの場所へ切り替える。
+                // 時間は等間隔で進め、緩急は形を決めるところ（CountdownLandingShape）でかける
+                withAnimation(.linear(duration: reduceMotion ? 0.01 : Self.duration)) { progress = 1 }
             }
     }
 }
 
-/// 動きの途中の形。progress が 0 なら丸、1 なら操作パネルと同じ形と場所
+/// 動きの途中の形。progress は時間の進みで、0 なら丸、1 なら操作パネルと同じ形と場所。
+/// 場所、大きさ、角の丸みには、同じ緩急をかける
 struct CountdownLandingShape: View, Animatable {
     var progress: CGFloat
     let from: CGPoint
@@ -483,7 +492,7 @@ struct CountdownLandingShape: View, Animatable {
     }
 
     var body: some View {
-        let t = min(max(progress, 0), 1)
+        let t = CountdownLanding.ease(progress)
         func mix(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * t }
         let width = mix(CountdownBadge.disc, to.width)
         let height = mix(CountdownBadge.disc, to.height)
