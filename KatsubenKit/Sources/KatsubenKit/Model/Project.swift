@@ -135,7 +135,7 @@ public enum OverlayAnchor: String, Codable, CaseIterable, Sendable {
 public struct KeyOverlaySettings: Codable, Equatable, Sendable {
     public var enabled: Bool = true
     public var mode: KeyDisplayMode = .all
-    public var anchor: OverlayAnchor = .bottomCenter
+    public var anchor: OverlayAnchor = .topCenter
     /// キャンバス短辺に対する文字サイズの割合
     public var size: Double = 0.035
     /// 表示し続ける秒数
@@ -147,7 +147,7 @@ public struct KeyOverlaySettings: Codable, Equatable, Sendable {
 /// マウス操作の表示。画面の隅にマウスの図を置き、押したボタンとホイールの動きをそこで見せる
 public struct MouseOverlaySettings: Codable, Equatable, Sendable {
     public var enabled: Bool = true
-    public var anchor: OverlayAnchor = .bottomLeft
+    public var anchor: OverlayAnchor = .topRight
     /// キャンバス短辺に対する、マウスの図の高さの割合
     public var size: Double = 0.11
     /// 押したボタンや、回したホイールを塗る色

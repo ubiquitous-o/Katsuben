@@ -1231,7 +1231,10 @@ final class RenderExportTests: XCTestCase {
         manifest.media.duration = 10
         manifest.canvas.background = .solid
         manifest.canvas.colorA = RGBA(0, 0, 1)
-        XCTAssertEqual(manifest.mouse.anchor, .bottomLeft)
+        // 既定は、マウス操作が右上、キー入力が中央上。以下は左下に置いて確かめる
+        XCTAssertEqual(manifest.mouse.anchor, .topRight)
+        XCTAssertEqual(manifest.keys.anchor, .topCenter)
+        manifest.mouse.anchor = .bottomLeft
         let canvas = CGSize(width: 1280, height: 720)
         let renderer = FrameRenderer()
         func frame(_ time: Double, _ manifest: ProjectManifest) -> CIImage {
