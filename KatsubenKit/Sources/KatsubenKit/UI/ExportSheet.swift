@@ -57,6 +57,8 @@ struct ExportSheet: View {
                 .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
             }
 
+            avatarNotice
+
             if let progress {
                 ProgressView(value: progress) {
                     Text(L("書き出し中… \(Int(progress * 100))%", "Exporting… \(Int(progress * 100))%")).font(.callout)
@@ -91,6 +93,61 @@ struct ExportSheet: View {
         }
         .padding(20)
         .frame(width: 460)
+    }
+
+    /// アバターの素材を使った動画を書き出す前に、素材の利用条件を見せる
+    @ViewBuilder
+    private var avatarNotice: some View {
+        let avatar = model.manifest.avatar
+        if avatar.enabled, avatar.kind == .vrm, let info = model.avatarModelInfo {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(L("この動画は 3D モデルのアバターを使用しています", "This video uses a 3D model avatar")).font(.callout.bold())
+                Text(info.name.isEmpty ? info.format : info.name).font(.caption.weight(.semibold))
+                ForEach(info.terms.filter { Self.shownTerms.contains($0.label) }) { term in
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(term.label).foregroundStyle(.secondary)
+                        Spacer(minLength: 4)
+                        Text(term.value).multilineTextAlignment(.trailing)
+                    }
+                    .font(.caption)
+                }
+                Text(L("モデルの作者が定めた利用条件に従ってください。条件の全文は、編集画面の「アバター」で確認できます。", "Follow the terms of use set by the model’s author. The full terms are shown under Avatar in the editor."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                // 声のクレジットの欄がすでに出ているときは、同じ操作を 2 つ並べない
+                if model.manifest.avatarCreditText != nil, !model.manifest.voice.usesCharacterVoice {
+                    Divider()
+                    CreditControls(model: model, compact: true)
+                }
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+        } else if avatar.enabled, avatar.kind == .character, let character = model.avatarCharacter {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(L("この動画はキャラ素材を使用しています", "This video uses a 2D character")).font(.callout.bold())
+                Text(character.name).font(.caption.weight(.semibold))
+                Text(L("公開する前に、素材の規約（商用利用や収益化の可否、クレジット表記、親作品登録など）と、キャラクターの原作のガイドラインを確認してください。素材そのものの再配布は、多くの素材で禁止されています。", "Before publishing, check the material’s terms (commercial use and monetization, credit, parent-work registration and so on) and the guidelines of the character’s original work. Redistributing the material itself is prohibited for most materials."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    ForEach(character.documents, id: \.self) { document in
+                        Button(document.deletingPathExtension().lastPathComponent) {
+                            if character.canOpen(document) { NSWorkspace.shared.open(document) }
+                        }
+                            .controlSize(.small)
+                    }
+                }
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+        }
+    }
+
+    /// 書き出しの前に見せる条件（公開する動画に関わるもの）
+    private static var shownTerms: Set<String> {
+        [L("作者", "Author"), L("アバターとして使用できる人", "Who May Use as Avatar"), L("商用利用", "Commercial Use"), L("クレジット表記", "Credit"), L("ライセンス", "License")]
     }
 
     private func start() {

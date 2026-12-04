@@ -1,5 +1,5 @@
 {
-  "originHash" : "84abc7229ff588957ff53eaec4f9b20aeb4bc2b03a01e55c6108c47e8a569197",
+  "originHash" : "60aad41f176b0e7ed1be985b5febc074516e34db982a4c120b4970fdd3a26f70",
   "pins" : [
     {
       "identity" : "swift-argument-parser",
@@ -8,6 +8,15 @@
       "state" : {
         "revision" : "6a52f3251125d74daf04fcbd5e6f08a75d074382",
         "version" : "1.8.2"
+      }
+    },
+    {
+      "identity" : "vrmkit",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/tattn/VRMKit.git",
+      "state" : {
+        "revision" : "67f2398bacfb1b7111c5ed2a8f82837baaa00282",
+        "version" : "0.11.0"
       }
     },
     {

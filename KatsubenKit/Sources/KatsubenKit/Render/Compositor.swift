@@ -66,15 +66,44 @@ final class KatsubenCompositor: NSObject, AVVideoCompositing, @unchecked Sendabl
             let state = instruction.box.state
             // 合成の時刻は編集後の時刻。字幕・ズーム・入力イベントは元の録画の時刻で持っているので読み替える。
             // 空白の中では何も映さない（黒）
-            let image: CIImage
-            if let time = state.timeMap.visibleSource(output: request.compositionTime.seconds) {
-                image = renderer.render(screen: screen, camera: camera, time: time, state: state, canvas: size)
-            } else {
-                image = CIImage(color: .black).cropped(to: CGRect(origin: .zero, size: size))
+            guard let time = state.timeMap.visibleSource(output: request.compositionTime.seconds) else {
+                finish(request, CIImage(color: .black).cropped(to: CGRect(origin: .zero, size: size)), to: output, size: size)
+                return
             }
-            Self.context.render(image, to: output, bounds: CGRect(origin: .zero, size: size), colorSpace: Self.outputColorSpace)
-            request.finish(withComposedVideoFrame: output)
+            // 3D モデルのアバターは、別のところ（メインスレッド）で描いてもらう。絵が届いてから、残りを合成する
+            if let source = state.avatarModel, let order = FrameRenderer.avatarModelRequest(time: time, state: state, canvas: size) {
+                let pending = Pending(request: request, output: output, screen: screen, camera: camera)
+                source.render(order) { [self] model in
+                    let model = Carried(model)
+                    queue.async { [self] in
+                        let image = renderer.render(screen: pending.screen, camera: pending.camera, time: time, state: state, canvas: size, model: model.value)
+                        finish(pending.request, image, to: pending.output, size: size)
+                    }
+                }
+                return
+            }
+            finish(request, renderer.render(screen: screen, camera: camera, time: time, state: state, canvas: size), to: output, size: size)
         }
+    }
+
+    /// 1 フレームぶんの材料。3D モデルの絵を待つあいだ持っておく（触るのは合成のスレッドだけ）
+    private struct Pending: @unchecked Sendable {
+        let request: AVAsynchronousVideoCompositionRequest
+        let output: CVPixelBuffer
+        let screen: CIImage?
+        let camera: CIImage?
+    }
+
+    /// 別のスレッドへ渡すための入れ物（中身は、渡したあと書き換えない）
+    private struct Carried<Value>: @unchecked Sendable {
+        let value: Value
+        init(_ value: Value) { self.value = value }
+    }
+
+    /// 合成のスレッドで呼ぶ
+    private func finish(_ request: AVAsynchronousVideoCompositionRequest, _ image: CIImage, to output: CVPixelBuffer, size: CGSize) {
+        Self.context.render(image, to: output, bounds: CGRect(origin: .zero, size: size), colorSpace: Self.outputColorSpace)
+        request.finish(withComposedVideoFrame: output)
     }
 
     func cancelAllPendingVideoCompositionRequests() {}

@@ -9,6 +9,8 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/argmaxinc/WhisperKit.git", from: "1.0.0"),
+        // VRMKit 0.11 は Swift 6.2 以降（Xcode 26 以降）が要る
+        .package(url: "https://github.com/tattn/VRMKit.git", .upToNextMinor(from: "0.11.0")),
     ],
     targets: [
         .target(
@@ -16,6 +18,7 @@ let package = Package(
             dependencies: [
                 .product(name: "WhisperKit", package: "WhisperKit"),
                 .product(name: "TTSKit", package: "WhisperKit"),
+                .product(name: "VRMRealityKit", package: "VRMKit"),
             ],
             resources: [.process("Resources")],
             swiftSettings: [.swiftLanguageMode(.v5)]

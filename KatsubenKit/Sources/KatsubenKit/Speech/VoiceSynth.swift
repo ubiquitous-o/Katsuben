@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import Foundation
 import TTSKit
@@ -13,6 +14,10 @@ public enum VoiceSynthError: LocalizedError {
     case voicevoxFailed(Int)
     case voicevoxSpeakerMissing
     case modelDownloadFailed(String)
+    case aquestalkMissing
+    case aquestalkPresetMissing(String)
+    case aquestalkFailed(Int32)
+    case aquestalkStopped
     case empty
 
     public var errorDescription: String? {
@@ -22,6 +27,16 @@ public enum VoiceSynthError: LocalizedError {
         case .voicevoxUnreachable(let url): L("VOICEVOX に接続できません（\(url)）。VOICEVOX アプリを起動してから、もう一度お試しください。", "Could not connect to VOICEVOX (\(url)). Launch the VOICEVOX app and try again.")
         case .voicevoxNotLocal(let host): L("このプロジェクトでは、VOICEVOX の接続先がこの Mac 以外（\(host)）に設定されています。Katsuben はこの Mac 上の VOICEVOX にのみ接続するため、接続を中止しました。", "This project points VOICEVOX to a host other than this Mac (\(host)). Katsuben only connects to VOICEVOX running on this Mac, so the connection was not made.")
         case .voicevoxFailed(let code): L("VOICEVOX がエラーを返しました（HTTP \(code)）。", "VOICEVOX returned an error (HTTP \(code)).")
+        case .aquestalkMissing: L("AquesTalkPlayer が見つかりません。AquesTalkPlayer を「アプリケーション」フォルダにインストールしてから、もう一度お試しください。", "AquesTalkPlayer was not found. Install AquesTalkPlayer in the Applications folder and try again.")
+        case .aquestalkPresetMissing(let name): L("プリセット「\(name)」が AquesTalkPlayer に見つかりません。AquesTalkPlayer に表示されるプリセット名を入力してください。", "The preset “\(name)” was not found in AquesTalkPlayer. Enter a preset name as shown in AquesTalkPlayer.")
+        case .aquestalkFailed(let code):
+            switch code {
+            case 14, 24, 104, 137: L("AquesTalkPlayer が字幕のテキストを読み上げられませんでした（コード \(code)）。読み上げられる文字が含まれているか確認してください。", "AquesTalkPlayer could not read the caption text (code \(code)). Check that it contains readable characters.")
+            case 26: L("AquesTalkPlayer が音声ファイルを書き込めませんでした（コード 26）。", "AquesTalkPlayer could not write the audio file (code 26).")
+            case 120, 121, 122, 135, 200, 201, 202, 204: L("字幕のテキストが長すぎるため、AquesTalkPlayer が読み上げられませんでした（コード \(code)）。字幕を分割してください。", "AquesTalkPlayer could not read the caption because the text is too long (code \(code)). Split the caption.")
+            default: L("AquesTalkPlayer がエラーを返しました（コード \(code)）。", "AquesTalkPlayer returned an error (code \(code)).")
+            }
+        case .aquestalkStopped: L("AquesTalkPlayer が応答しないため、音声の生成を中止しました。", "Voice generation was stopped because AquesTalkPlayer did not respond.")
         case .empty: L("音声を生成できませんでした。", "Could not generate audio.")
         }
     }
@@ -131,6 +146,8 @@ public actor VoiceSynth {
             try await voicevox(text: text, settings: settings, to: url)
         case .qwen:
             try await qwen(text: text, settings: settings, to: url, status: status)
+        case .aquestalk:
+            try await aquestalk(text: text, settings: settings, to: url)
         }
         let duration = try await AVURLAsset(url: url).load(.duration).seconds
         guard duration.isFinite, duration > 0 else { throw VoiceSynthError.empty }
@@ -178,6 +195,93 @@ public actor VoiceSynth {
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard code == 200, !wav.isEmpty else { throw VoiceSynthError.voicevoxFailed(code) }
         try wav.write(to: url, options: .atomic)
+    }
+
+    // MARK: AquesTalkPlayer
+
+    /// AquesTalkPlayer の実行ファイル。入っていなければ nil。
+    /// 場所はプロジェクトのファイルからは決められない（人からもらったプロジェクトが、
+    /// ほかのプログラムを起動させることがないようにする）。
+    /// KATSUBEN_AQUESTALK_PLAYER（実行ファイルの場所）を入れると、そちらを使う（テスト用）
+    public static func aquestalkPlayer() -> URL? {
+        if let path = ProcessInfo.processInfo.environment["KATSUBEN_AQUESTALK_PLAYER"], !path.isEmpty {
+            return FileManager.default.isExecutableFile(atPath: path) ? URL(fileURLWithPath: path) : nil
+        }
+        var apps: [URL] = []
+        if let found = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "a-quest.AquesTalkPlayer") { apps.append(found) }
+        apps.append(URL(fileURLWithPath: "/Applications/AquesTalkPlayer.app"))
+        apps.append(FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications/AquesTalkPlayer.app"))
+        return apps.map { $0.appendingPathComponent("Contents/MacOS/AquesTalkPlayer") }
+            .first { FileManager.default.isExecutableFile(atPath: $0.path) }
+    }
+
+    /// AquesTalkPlayer を、画面を出さないコマンド実行で呼ぶ（-F 読み上げるテキストのファイル、-P プリセット名、-W 出力する WAV）。
+    /// テキストは引数ではなくファイルで渡す。字幕の文面が、ほかの引数として読まれることがないようにする
+    private func aquestalk(text: String, settings: VoiceSettings, to url: URL) async throws {
+        guard let player = Self.aquestalkPlayer() else { throw VoiceSynthError.aquestalkMissing }
+        let input = FileManager.default.temporaryDirectory.appendingPathComponent("katsuben-aquestalk-\(UUID().uuidString).txt")
+        // AquesTalkPlayer が読むテキストファイルは、UTF-8・改行は LF
+        let lines = text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        try Data((lines.joined(separator: "\n") + "\n").utf8).write(to: input, options: .atomic)
+        // 失敗したときに前の音声ファイルを失わないよう、別の場所に書かせてから置き換える
+        let output = input.deletingPathExtension().appendingPathExtension("wav")
+        defer {
+            try? FileManager.default.removeItem(at: input)
+            try? FileManager.default.removeItem(at: output)
+        }
+
+        var arguments = ["-F", input.path]
+        if let preset = settings.aquestalkPresetName {
+            // プリセット名はプロジェクトのファイルに入っている。人からもらったプロジェクトが、
+            // 名前のふりをした別の引数を渡すことがないよう、引数に見えるものと制御文字は受け付けない
+            guard !preset.hasPrefix("-"), preset.count <= 64, preset.unicodeScalars.allSatisfy({ $0.properties.generalCategory != .control }) else {
+                throw VoiceSynthError.aquestalkPresetMissing(preset)
+            }
+            arguments += ["-P", preset]
+        }
+        arguments += ["-W", output.path]
+        let code = try await Self.run(player, arguments: arguments, timeout: 120)
+        switch code {
+        case 0: break
+        case 29: throw VoiceSynthError.aquestalkPresetMissing(settings.aquestalkPresetName ?? "")
+        default: throw VoiceSynthError.aquestalkFailed(code)
+        }
+        guard FileManager.default.fileExists(atPath: output.path) else { throw VoiceSynthError.empty }
+        try? FileManager.default.removeItem(at: url)
+        try FileManager.default.moveItem(at: output, to: url)
+    }
+
+    /// プログラムを起動して、終わるまで待ち、終了コードを返す。
+    /// 取り消されたときと、timeout 秒たっても終わらないときは、プログラムを止める
+    static func run(_ executable: URL, arguments: [String], timeout: Double) async throws -> Int32 {
+        let process = Process()
+        process.executableURL = executable
+        process.arguments = arguments
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        let box = ProcessBox(process)
+        let finished: (status: Int32, signaled: Bool) = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                process.terminationHandler = { done in
+                    continuation.resume(returning: (done.terminationStatus, done.terminationReason == .uncaughtSignal))
+                }
+                do {
+                    try process.run()
+                } catch {
+                    process.terminationHandler = nil
+                    continuation.resume(throwing: VoiceSynthError.aquestalkMissing)
+                    return
+                }
+                if Task.isCancelled { box.stop() }
+                DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { box.stop() }
+            }
+        } onCancel: {
+            box.stop()
+        }
+        try Task.checkCancellation()
+        if finished.signaled { throw VoiceSynthError.aquestalkStopped }
+        return finished.status
     }
 
     private func qwen(text: String, settings: VoiceSettings, to url: URL, status: @escaping @Sendable (String) -> Void) async throws {
@@ -242,5 +346,16 @@ public actor VoiceSynth {
             AVLinearPCMIsBigEndianKey: false,
         ], commonFormat: .pcmFormatFloat32, interleaved: false)
         try file.write(from: buffer)
+    }
+}
+
+/// 起動したプログラムを、ほかのスレッドから止められるようにする
+private final class ProcessBox: @unchecked Sendable {
+    private let process: Process
+    init(_ process: Process) { self.process = process }
+
+    /// 動いていれば止める。起動する前と、終わったあとは何もしない
+    func stop() {
+        if process.isRunning { process.terminate() }
     }
 }

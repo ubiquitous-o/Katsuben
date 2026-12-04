@@ -1,7 +1,7 @@
 import Foundation
 
 /// ディスク上のプロジェクト（`.katsuben` フォルダ）。
-/// 中身: project.json / screen.mov / mic.m4a / camera.mov / events.json / voice/
+/// 中身: project.json / screen.mov / mic.m4a / camera.mov / events.json / voice/ / avatar/
 public struct Project: Sendable {
     public static let fileExtension = "katsuben"
     public static let manifestName = "project.json"
@@ -106,6 +106,8 @@ public enum ProjectStore {
         if !Project.isContained(manifest.media.eventsFile, in: url) { manifest.media.eventsFile = MediaInfo().eventsFile }
         let voiceDirectory = url.appendingPathComponent("voice", isDirectory: true)
         manifest.voice.clips.removeAll { !Project.isContained($0.file, in: voiceDirectory) }
+        let avatarDirectory = Project.avatarDirectory(in: url)
+        if let name = manifest.avatar.model, !Project.isContained(name, in: avatarDirectory) { manifest.avatar.model = nil }
         let eventsURL = url.appendingPathComponent(manifest.media.eventsFile)
         let events = (try? decoder().decode(RecordedEvents.self, from: Data(contentsOf: eventsURL))) ?? RecordedEvents()
         return Project(url: url, manifest: manifest, events: events)
@@ -124,17 +126,31 @@ public enum ProjectStore {
 
     // MARK: 最近使ったプロジェクト
 
-    public static func recentProjects() -> [URL] {
-        let paths = UserDefaults.standard.stringArray(forKey: recentsKey) ?? []
-        return paths.map { URL(fileURLWithPath: $0) }.filter {
+    /// 最近使ったプロジェクト。並びは録画した日時の新しい順。
+    /// 開いた順には並べない（開くたびに行が入れ替わると、押したい行の位置が変わってしまう）
+    public static func recentProjects(defaults: UserDefaults = .standard) -> [URL] {
+        let paths = defaults.stringArray(forKey: recentsKey) ?? []
+        let dated: [(url: URL, date: Date)] = paths.map { URL(fileURLWithPath: $0) }.filter {
             FileManager.default.fileExists(atPath: $0.appendingPathComponent(Project.manifestName).path)
-        }
+        }.map { ($0, recordedAt($0)) }
+        return dated.sorted { $0.date != $1.date ? $0.date > $1.date : $0.url.path < $1.url.path }.map(\.url)
     }
 
-    public static func noteRecent(_ url: URL) {
-        var paths = UserDefaults.standard.stringArray(forKey: recentsKey) ?? []
+    /// プロジェクトを録画した日時。読めなければ、フォルダを作った日時
+    static func recordedAt(_ url: URL) -> Date {
+        struct Head: Decodable { var createdAt: Date }
+        if let data = try? Data(contentsOf: url.appendingPathComponent(Project.manifestName)),
+           let head = try? decoder().decode(Head.self, from: data) {
+            return head.createdAt
+        }
+        return (try? url.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast
+    }
+
+    /// 開いたプロジェクトを覚える。覚えるのは 20 件まで。あふれたら、開いたのがいちばん古いものから外す
+    public static func noteRecent(_ url: URL, defaults: UserDefaults = .standard) {
+        var paths = defaults.stringArray(forKey: recentsKey) ?? []
         paths.removeAll { $0 == url.path }
         paths.insert(url.path, at: 0)
-        UserDefaults.standard.set(Array(paths.prefix(20)), forKey: recentsKey)
+        defaults.set(Array(paths.prefix(20)), forKey: recentsKey)
     }
 }

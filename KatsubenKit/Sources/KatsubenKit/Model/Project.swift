@@ -346,12 +346,14 @@ public enum VoiceMode: String, Codable, CaseIterable, Sendable {
 }
 
 public enum VoiceEngineKind: String, Codable, CaseIterable, Sendable {
-    case voicevox, qwen
+    /// 並びは、設定画面のメニューに出す順
+    case qwen, voicevox, aquestalk
 
     public var label: String {
         switch self {
         case .voicevox: L("VOICEVOX（キャラクター）", "VOICEVOX (Character)")
         case .qwen: L("AI 音声（Qwen3-TTS・ローカル）", "AI Voice (Qwen3-TTS, On-Device)")
+        case .aquestalk: "AquesTalk"
         }
     }
 
@@ -387,6 +389,9 @@ public struct VoiceSettings: Codable, Equatable, Sendable {
     public var voicevoxSpeaker: Int = 48
     public var voicevoxSpeakerName: String = "ナースロボ＿タイプＴ（楽々）"
     public var qwenSpeaker: String = "ono-anna"
+    /// AquesTalkPlayer のプリセット名。無ければ、AquesTalkPlayer で最後に選んだプリセットで読み上げる。
+    /// 声の種類・話速・高さは、AquesTalkPlayer のプリセットが持っている
+    public var aquestalkPreset: String?
     public var speed: Double = 1.0
     public var volume: Double = 1.0
     public var clips: [VoiceClip] = []
@@ -398,7 +403,14 @@ public struct VoiceSettings: Codable, Equatable, Sendable {
         switch engine {
         case .voicevox: "voicevox:\(voicevoxSpeaker):\(speed)"
         case .qwen: "qwen:\(qwenSpeaker)"
+        case .aquestalk: "aquestalk:\(aquestalkPresetName ?? "")"
         }
+    }
+
+    /// AquesTalkPlayer に渡すプリセット名（前後の空白を除いたもの）。指定が無ければ nil
+    public var aquestalkPresetName: String? {
+        let name = aquestalkPreset?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return name.isEmpty ? nil : name
     }
 }
 
@@ -518,6 +530,7 @@ public struct ProjectManifest: Codable, Equatable, Sendable {
     public var keys = KeyOverlaySettings()
     public var mouse = MouseOverlaySettings()
     public var camera = CameraSettings()
+    public var avatar = AvatarSettings()
     public var zoom = ZoomSettings()
     public var captions = CaptionSettings()
     public var audio = AudioSettings()
@@ -529,7 +542,7 @@ public struct ProjectManifest: Codable, Equatable, Sendable {
     public init() {}
 
     enum CodingKeys: String, CodingKey {
-        case version, name, createdAt, media, canvas, cursor, keys, mouse, camera, zoom, captions, audio, voice, credit, edits, export
+        case version, name, createdAt, media, canvas, cursor, keys, mouse, camera, avatar, zoom, captions, audio, voice, credit, edits, export
     }
 
     /// 以前の形式にだけあった節
@@ -559,6 +572,7 @@ public struct ProjectManifest: Codable, Equatable, Sendable {
             mouse.enabled = false
         }
         camera = (try? c.decode(CameraSettings.self, forKey: .camera)) ?? .init()
+        avatar = (try? c.decode(AvatarSettings.self, forKey: .avatar)) ?? .init()
         zoom = (try? c.decode(ZoomSettings.self, forKey: .zoom)) ?? .init()
         captions = (try? c.decode(CaptionSettings.self, forKey: .captions)) ?? .init()
         audio = (try? c.decode(AudioSettings.self, forKey: .audio)) ?? .init()

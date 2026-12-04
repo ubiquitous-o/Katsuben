@@ -71,6 +71,66 @@ final class UISnapshotTests: XCTestCase {
             }
             .frame(width: 1100, height: 900)
             try snapshot(strip2, size: CGSize(width: 1100, height: 900), to: out.appendingPathComponent("ui-inspector-b-\(language.rawValue).png"))
+
+            // 音声エンジンを AquesTalk にした状態（プリセットの欄と、利用条件の注意が出る）
+            model.manifest.voice.engine = .aquestalk
+            let aquestalk = InspectorView(model: model, tab: .voice).frame(width: 330, height: 900)
+            try snapshot(aquestalk, size: CGSize(width: 330, height: 900), to: out.appendingPathComponent("ui-voice-aquestalk-\(language.rawValue).png"))
+            model.manifest.voice.engine = .voicevox
+
+            // アバターを表示した状態（キャラ素材、3D モデル）。素材を選ぶ前の画面も出す
+            model.manifest.avatar.enabled = true
+            model.manifest.avatar.kind = .character
+            let unset = InspectorView(model: model, tab: .camera).frame(width: 330)
+            try snapshot(unset.frame(height: 900), size: CGSize(width: 330, height: 900), to: out.appendingPathComponent("ui-avatar-unset-\(language.rawValue).png"))
+            // キャラ素材は、実物のフォルダを指定したときだけ（別の場所を素材置き場にして読み込む）
+            if let path = ProcessInfo.processInfo.environment["KATSUBEN_TEST_CHARACTER"] {
+                let library = out.appendingPathComponent("ui-characters", isDirectory: true)
+                setenv("KATSUBEN_CHARACTERS", library.path, 1)
+                let name = try AvatarCharacterLibrary.importFolder(URL(fileURLWithPath: path))
+                model.refreshAvatarCharacters()
+                model.selectAvatarCharacter(name)
+                let character = InspectorView(model: model, tab: .camera).frame(width: 330)
+                try snapshot(character.frame(height: 1560), size: CGSize(width: 330, height: 1560), to: out.appendingPathComponent("ui-avatar-character-\(language.rawValue).png"))
+                let sheet = ExportSheet(model: model)
+                try snapshot(sheet.frame(height: 620), size: CGSize(width: 460, height: 620), to: out.appendingPathComponent("ui-export-character-\(language.rawValue).png"))
+            }
+            model.manifest.avatar.kind = .vrm
+            model.manifest.avatar.model = Project.avatarModelFileName
+            model.manifest.avatar.credit = "Sample by Example Studio / VRM Public License 1.0 (https://vrm.dev/licenses/1.0/)"
+            model.avatarModelInfo = AvatarModelInfo(
+                name: "Sample", format: "VRM 1.0",
+                terms: [
+                    .init(label: L("作者", "Author"), value: "Example Studio"),
+                    .init(label: L("アバターとして使用できる人", "Who May Use as Avatar"), value: L("全員", "Everyone")),
+                    .init(label: L("商用利用", "Commercial Use"), value: L("個人の営利まで", "Personal Profit Allowed")),
+                    .init(label: L("クレジット表記", "Credit"), value: L("必要", "Required")),
+                ],
+                links: [URL(string: "https://vrm.dev/licenses/1.0/")!]
+            )
+            // アニメーションは自動
+            model.manifest.avatar.motionMode = .auto
+            RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+            let automatic = InspectorView(model: model, tab: .camera).frame(width: 330)
+            try snapshot(automatic.frame(height: 1300), size: CGSize(width: 330, height: 1300), to: out.appendingPathComponent("ui-avatar-vrm-auto-\(language.rawValue).png"))
+            // アニメーションは、カメラ映像から（この録画にはカメラ映像のファイルが無いので、その注意も出る）
+            model.manifest.avatar.motionMode = .camera
+            let vrm = InspectorView(model: model, tab: .camera).frame(width: 330)
+            try snapshot(vrm.frame(height: 1300), size: CGSize(width: 330, height: 1300), to: out.appendingPathComponent("ui-avatar-vrm-\(language.rawValue).png"))
+            let sheet = ExportSheet(model: model)
+            try snapshot(sheet.frame(height: 620), size: CGSize(width: 460, height: 620), to: out.appendingPathComponent("ui-export-vrm-\(language.rawValue).png"))
+
+            // 体のアニメーションを確認する画面。アプリに入っているサンプルのモデルで映す
+            if let sample = AvatarSample.available.first {
+                model.useAvatarSample(sample)
+                let limit = Date().addingTimeInterval(20)
+                while model.avatarModelSource == nil, Date() < limit {
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+                }
+                XCTAssertNotNil(model.avatarModelSource, "サンプルのモデルを読み込める")
+                XCTAssertEqual(model.avatarMotionEntries.count, 6)
+                try snapshot(AvatarMotionBrowser(model: model), size: CGSize(width: 760, height: 600), wait: 2.5, to: out.appendingPathComponent("ui-animations-\(language.rawValue).png"))
+            }
         }
     }
 
@@ -180,13 +240,13 @@ final class UISnapshotTests: XCTestCase {
         }
     }
 
-    private func snapshot<V: View>(_ view: V, size: CGSize, to url: URL) throws {
+    private func snapshot<V: View>(_ view: V, size: CGSize, wait: TimeInterval = 0.4, to url: URL) throws {
         let host = NSHostingView(rootView: view)
         host.frame = CGRect(origin: .zero, size: size)
         let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView = host
         host.layoutSubtreeIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        RunLoop.main.run(until: Date().addingTimeInterval(wait))
         let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
         host.cacheDisplay(in: host.bounds, to: rep)
         try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: url)

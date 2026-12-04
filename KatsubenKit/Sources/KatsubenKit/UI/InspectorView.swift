@@ -214,7 +214,11 @@ struct InspectorView: View {
             if model.hasCamera {
                 Section(L("カメラ映像", "Camera Overlay")) {
                     Toggle(L("カメラ映像を表示", "Show Camera"), isOn: $model.manifest.camera.enabled)
-                    if model.manifest.camera.enabled {
+                    if model.manifest.avatar.enabled {
+                        Text(L("アバターの表示中は、カメラ映像は表示されません。", "The camera is not shown while the avatar is shown."))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else if model.manifest.camera.enabled {
                         Picker(L("形状", "Shape"), selection: $model.manifest.camera.shape) {
                             ForEach(WipeShape.allCases, id: \.self) { Text($0.label).tag($0) }
                         }
@@ -280,11 +284,313 @@ struct InspectorView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            Section(L("アバター", "Avatar")) {
-                Text(L("アバター表示は今後のバージョンで対応予定です。カメラ映像は録画ごとに保存されるため、後から差し替えできます。", "Avatar support is planned for a future version. Camera video is saved with each recording, so it can be replaced later."))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            avatarSection
+        }
+    }
+
+    // MARK: アバター
+
+    private var avatarSection: some View {
+        Section(L("アバター", "Avatar")) {
+            Toggle(L("アバターを表示", "Show Avatar"), isOn: $model.manifest.avatar.enabled)
+            Text(L("カメラ映像の代わりに、音声に合わせて口が動くキャラクターを表示します。カメラ映像のない録画でも使用できます。", "Shows a character whose mouth moves with the audio in place of the camera. Also available for recordings without camera video."))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if model.manifest.avatar.enabled {
+                Picker(L("種類", "Type"), selection: $model.manifest.avatar.kind) {
+                    ForEach(AvatarKind.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                switch model.manifest.avatar.kind {
+                case .character:
+                    avatarCharacterRows
+                    Toggle(L("左右反転", "Mirror"), isOn: $model.manifest.avatar.mirrored)
+                case .vrm:
+                    LabeledContent(L("モデル", "Model")) {
+                        HStack(spacing: 8) {
+                            if model.manifest.avatar.model != nil || model.manifest.avatar.sample != nil {
+                                Button {
+                                    model.clearAvatarModel()
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
+                                }
+                                .buttonStyle(.plain)
+                                .help(L("モデルを解除", "Remove Model"))
+                            }
+                            // ファイルを選ぶか、アプリに入っているサンプルを使うかを、ここで選ぶ
+                            Menu(avatarModelChoice) {
+                                Button(L("ファイルを選択…", "Choose File…")) { model.chooseAvatarModel() }
+                                if !model.avatarModelNames.isEmpty {
+                                    Section(L("読み込み済みのモデルを使用", "Use an Imported Model")) {
+                                        ForEach(model.avatarModelNames, id: \.self) { name in
+                                            Button(name) { model.useAvatarModel(named: name) }
+                                        }
+                                        Button(L("Finder に表示", "Show in Finder")) { model.revealAvatarModels() }
+                                    }
+                                }
+                                if !AvatarSample.available.isEmpty {
+                                    Section(L("サンプルを使用", "Use a Sample")) {
+                                        ForEach(AvatarSample.available) { sample in
+                                            Button("\(sample.name)（\(sample.author)）") { model.useAvatarSample(sample) }
+                                        }
+                                    }
+                                }
+                            }
+                            .controlSize(.small)
+                            .fixedSize()
+                        }
+                    }
+                    .onAppear { model.refreshAvatarModels() }
+                    if model.isLoadingAvatarModel {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.small)
+                            Text(L("モデルを読み込み中…", "Loading model…")).font(.caption).foregroundStyle(.secondary)
+                        }
+                    } else if let error = model.avatarModelError {
+                        Text(error).font(.caption).foregroundStyle(.orange)
+                    } else if let info = model.avatarModelInfo {
+                        avatarModelTerms(info)
+                    }
+                    SliderRow(title: L("表示範囲", "Framing"), value: $model.manifest.avatar.zoom, range: 0...1) { zoom in
+                        switch zoom {
+                        case ..<0.03: L("全身", "Full Body")
+                        case 0.97...: L("顔", "Face")
+                        default: String(format: "%d%%", Int((zoom * 100).rounded()))
+                        }
+                    }
+                    Text(L("左で全身、右で顔に寄ります。プレビュー上のモデルをドラッグすると、向きを変更できます。", "Left shows the full body; right zooms in on the face. Drag the model in the preview to turn it."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    if abs(model.manifest.avatar.yaw) > 0.001 || abs(model.manifest.avatar.pitch) > 0.001 {
+                        LabeledContent(L("向き", "Direction")) {
+                            HStack(spacing: 8) {
+                                Text(String(format: L("左右 %+d° / 上下 %+d°", "Turn %+d° / Tilt %+d°"), Int((model.manifest.avatar.yaw * 180 / .pi).rounded()), Int((model.manifest.avatar.pitch * 180 / .pi).rounded())))
+                                    .foregroundStyle(.secondary)
+                                Button(L("正面に戻す", "Reset")) { model.resetAvatarModelRotation() }
+                                    .controlSize(.small)
+                            }
+                        }
+                    }
+                    if model.manifest.avatarCreditText != nil {
+                        CreditControls(model: model, compact: true)
+                    }
+                    Text(L("3D モデルは、VRM 形式（.vrm）のみ使用できます。音声に合わせて、口・表情・頭・腕・足が動きます。モデルの利用条件は、作者が定めた内容に従ってください。未選択のあいだは、何も表示しません。", "Only 3D models in VRM format (.vrm) are supported. The mouth, expression, head, arms and legs move with the audio. Follow the terms of use set by the model’s author. While no model is selected, nothing is shown."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Toggle(L("左右反転", "Mirror"), isOn: $model.manifest.avatar.mirrored)
+                }
+                Picker(L("位置", "Position"), selection: $model.manifest.avatar.anchor) {
+                    ForEach(OverlayAnchor.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                SliderRow(title: L("大きさ", "Size"), value: $model.manifest.avatar.size, range: 0.1...0.9, format: percent)
+                SliderRow(title: L("左右マージン", "Horizontal Margin"), value: $model.manifest.avatar.marginX, range: -0.15...0.3, format: percent)
+                SliderRow(title: L("上下マージン", "Vertical Margin"), value: $model.manifest.avatar.marginY, range: -0.3...0.3, format: percent)
+                Picker(L("アニメーション", "Animation"), selection: $model.manifest.avatar.motionMode) {
+                    ForEach(AvatarMotionMode.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                SliderRow(title: L("口の感度", "Mouth Sensitivity"), value: $model.manifest.avatar.sensitivity, range: 0...1, format: percent)
+                if model.manifest.avatar.usesMotionSetting {
+                    SliderRow(title: L("体の動きの感度", "Body Sensitivity"), value: $model.manifest.avatar.motion, range: 0...1, format: percent)
+                }
+                avatarMotionNote
+                if model.manifest.avatar.kind == .vrm, model.manifest.avatar.motionMode == .auto {
+                    avatarMotionRows
+                }
+                if model.isMeasuringVoice {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text(L("音声を解析中…", "Analyzing audio…")).font(.caption).foregroundStyle(.secondary)
+                    }
+                } else if !model.hasVoiceForAvatar {
+                    Text(L("この録画にはマイク音声もキャラクター音声もないため、口は動きません。", "This recording has neither microphone audio nor character voice, so the mouth does not move."))
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
             }
+        }
+    }
+
+    /// 3D モデルの体に付けるアニメーション（アプリに入っているもの）
+    @ViewBuilder
+    private var avatarMotionRows: some View {
+        Text(L("体のアニメーション：話していないあいだは待機の動き、話しているあいだは会話の動き（うなずく・示す・会話）を順不同で割り当てます。動画の最後には、手を振る動きかおじぎを割り当てます。示す動きでは、画面の内側の手を上げます。", "Body animations: the idle motion is used while not speaking, and the talking motions (nod, present and talk) are assigned in random order while speaking. A wave or a bow is assigned at the end of the video. The presenting motion raises the hand on the inner side of the screen."))
+            .font(.caption)
+            .foregroundStyle(.secondary)
+    }
+
+    /// 選んでいるアニメーションの付け方の説明と、カメラ映像の解析の進み具合
+    @ViewBuilder
+    private var avatarMotionNote: some View {
+        let layered = model.manifest.avatar.kind != .vrm
+        switch model.manifest.avatar.motionMode {
+        case .auto:
+            Text(layered
+                ? L("声の大きさと抑揚、字幕の言葉（喜び・怒り・悲しみ・驚き・問いかけ）に合わせて、全体が動きます。動きの大きさは、「体の動きの感度」で調整できます。", "The whole figure moves with the loudness and intonation of the voice and with the words in the captions (joy, anger, sorrow, surprise, questions). Adjust the amount of motion with Body Sensitivity.")
+                : L("口と表情は、声の大きさと抑揚、字幕の言葉（喜び・怒り・悲しみ・驚き・問いかけ）に合わせて動きます。体は、体のアニメーションで動きます。", "The mouth and expression move with the loudness and intonation of the voice and with the words in the captions (joy, anger, sorrow, surprise, questions). The body moves with the body animations."))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        case .camera:
+            if !model.hasCameraForAvatar {
+                Text(L("この録画にはカメラ映像がないため、自動の動きになります。", "This recording has no camera video, so automatic motion is used."))
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            } else if let progress = model.avatarBodyProgress {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text(L("カメラ映像を解析中…（\(Int(progress * 100))%）", "Analyzing camera video… (\(Int(progress * 100))%)")).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Text(layered
+                ? L("カメラ映像に映っている人の、口の開き・まばたき・体の傾き・左右の動きを写します。解析はこの Mac の中で行います。顔や体が映っていないあいだは、自動の動きになります。", "Copies the mouth opening, blinking, lean and side-to-side movement of the person in the camera video. The analysis runs on this Mac. While the face or body is not visible, automatic motion is used.")
+                : L("カメラ映像に映っている人の、口の開き・まばたき・表情・頭の向き・肩の傾き・腕の動きを写します。解析はこの Mac の中で行います。映っていない部分は、自動の動きになります。", "Copies the mouth opening, blinking, expression, head direction, shoulder lean and arm movement of the person in the camera video. The analysis runs on this Mac. Parts that are not visible use automatic motion."))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    /// キャラ素材の、気分ごとに差し替える目・眉・口
+    private func avatarMoodRows(_ character: AvatarCharacter) -> some View {
+        DisclosureGroup(L("感情ごとの表情", "Expressions by Emotion")) {
+            ForEach(AvatarMood.Kind.allCases, id: \.self) { kind in
+                ForEach([AvatarPart.eye, .brow, .mouth].filter { !character.items($0).isEmpty }, id: \.self) { part in
+                    Picker("\(kind.label)：\(part.label(ymm4: character.format == .ymm4))", selection: Binding(
+                        get: { model.avatarMoodPart(kind, part) },
+                        set: { model.setAvatarMoodPart(kind, part, to: $0) }
+                    )) {
+                        Text(L("変更しない", "Unchanged")).tag(String?.none)
+                        ForEach(character.items(part)) { item in
+                            Text(item.isAnimated ? L("\(item.id)（動く）", "\(item.id) (animated)") : item.id).tag(String?.some(item.id))
+                        }
+                    }
+                }
+            }
+            Text(L("字幕の言葉から読み取った気分のあいだだけ、選択した部品に差し替えます。気分は、字幕に含まれる語や記号（「！」「？」）から簡易的に判定します。", "While a mood read from the caption text lasts, the selected parts are used instead. The mood is judged simply from words and marks (such as “!” and “?”) in the captions."))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    /// キャラ素材の選択と、部品の組み合わせ
+    @ViewBuilder
+    private var avatarCharacterRows: some View {
+        LabeledContent(L("素材", "Material")) {
+            HStack(spacing: 8) {
+                if model.manifest.avatar.character != nil {
+                    Button {
+                        model.selectAvatarCharacter(nil)
+                    } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
+                    }
+                    .buttonStyle(.plain)
+                    .help(L("素材を解除", "Remove Material"))
+                }
+                // フォルダを選ぶか、この Mac に読み込んである素材を使うかを、ここで選ぶ
+                Menu(model.manifest.avatar.character ?? L("未選択", "None")) {
+                    Button(L("フォルダを選択…", "Choose Folder…")) { model.importAvatarCharacter() }
+                    if !avatarCharacterChoices.isEmpty {
+                        Section(L("読み込み済みの素材を使用", "Use an Imported Material")) {
+                            ForEach(avatarCharacterChoices, id: \.self) { name in
+                                Button(name) { model.selectAvatarCharacter(name) }
+                            }
+                        }
+                    }
+                }
+                .controlSize(.small)
+                .fixedSize()
+            }
+        }
+        .onAppear { model.refreshAvatarCharacters() }
+        if let character = model.avatarCharacter {
+            Text("\(character.format.label)・\(Int(character.size.width))×\(Int(character.size.height))")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if !character.presets.isEmpty {
+                Picker(L("セット", "Preset"), selection: Binding(
+                    get: { model.avatarPresetID },
+                    set: { if let id = $0 { model.applyAvatarPreset(id) } }
+                )) {
+                    Text(L("（個別に選択）", "(Custom)")).tag(String?.none)
+                    ForEach(character.presets) { Text($0.id).tag(String?.some($0.id)) }
+                }
+            }
+            ForEach(AvatarPart.menuOrder.filter { !character.items($0).isEmpty }, id: \.self) { part in
+                Picker(part.label(ymm4: character.format == .ymm4), selection: Binding(
+                    get: { model.manifest.avatar.parts[part.rawValue] },
+                    set: { model.manifest.avatar.parts[part.rawValue] = $0 }
+                )) {
+                    Text(L("なし", "None")).tag(String?.none)
+                    ForEach(character.items(part)) { item in
+                        Text(item.isAnimated ? L("\(item.id)（動く）", "\(item.id) (animated)") : item.id).tag(String?.some(item.id))
+                    }
+                }
+            }
+            if character.items(.body).count > 1 {
+                Picker(L("話すときの体", "Body While Speaking"), selection: $model.manifest.avatar.talkingBody) {
+                    Text(L("変更しない", "Unchanged")).tag(String?.none)
+                    ForEach(character.items(.body)) { Text($0.id).tag(String?.some($0.id)) }
+                }
+            }
+            avatarMoodRows(character)
+            HStack(spacing: 8) {
+                ForEach(character.documents, id: \.self) { document in
+                    Button(document.deletingPathExtension().lastPathComponent) {
+                        if character.canOpen(document) { NSWorkspace.shared.open(document) }
+                    }
+                        .controlSize(.small)
+                        .help(L("素材に付属の文書を開く", "Open the document supplied with the material"))
+                }
+                Button(L("Finder に表示", "Show in Finder")) { model.revealAvatarCharacters() }
+                    .controlSize(.small)
+            }
+        } else if let name = model.manifest.avatar.character {
+            Text(L("この Mac に素材「\(name)」がありません。素材のフォルダを選択し直してください。", "The material “\(name)” is not on this Mac. Choose its folder again."))
+                .font(.caption)
+                .foregroundStyle(.orange)
+        }
+        Text(L("nicotalk の「キャラ素材」（キャラ素材スクリプト Ver4 相当の構成）と、ゆっくり MovieMaker4 の「動く立ち絵」のフォルダを読み込めます。音声に合わせて口が動き、まばたきします（「動く」と付いた目・口のみ）。素材はこの Mac の中にだけ保存し、プロジェクトには含めません。利用条件（商用利用、クレジット表記、再配布の禁止など）は、素材ごとの規約と、キャラクターの原作のガイドラインに従ってください。", "Character material folders in the nicotalk layout (“kyara-sozai”, as of script Ver4) and in YukkuriMovieMaker4’s animated character layout (“ugoku tachie”) can be used. The mouth moves with the audio and the eyes blink (only eyes and mouths marked “animated”). The material is stored only on this Mac and is not included in the project. Follow each material’s terms (commercial use, credit, no redistribution and so on) and the guidelines of the character’s original work."))
+            .font(.caption)
+            .foregroundStyle(.secondary)
+    }
+
+    /// モデルの欄に出す、いま選んでいるものの名前
+    private var avatarModelChoice: String {
+        if let sample = model.manifest.avatar.sample.flatMap(AvatarSample.named) { return L("サンプル：\(sample.name)", "Sample: \(sample.name)") }
+        if model.manifest.avatar.model != nil {
+            let name = model.avatarModelInfo?.name ?? ""
+            return name.isEmpty ? L("選択したファイル", "Chosen File") : name
+        }
+        return L("未選択", "None")
+    }
+
+    /// 選べる素材の名前。いま選んでいる素材がこの Mac に無くても、選択肢には残す
+    private var avatarCharacterChoices: [String] {
+        var names = model.avatarCharacterNames
+        if let current = model.manifest.avatar.character, !names.contains(current) { names.append(current) }
+        return names
+    }
+
+    /// 3D モデルに書かれている名前と利用条件。動画に使ってよいかを、選んだその場で確かめられるようにする
+    private func avatarModelTerms(_ info: AvatarModelInfo) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(info.name.isEmpty ? info.format : "\(info.name)（\(info.format)）")
+                .font(.caption.weight(.semibold))
+            ForEach(info.terms) { term in
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(term.label).foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    Text(term.value).multilineTextAlignment(.trailing)
+                }
+                .font(.caption)
+            }
+            ForEach(info.links, id: \.self) { link in
+                Link(link.absoluteString, destination: link)
+                    .font(.caption)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            Text(L("上記は、モデルのファイルに記載された利用条件です。", "These are the terms of use stated in the model file."))
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
         }
     }
 
@@ -416,6 +722,20 @@ struct InspectorView: View {
                     Text(L("この Mac 上で動作する AI 音声です。初回にモデル（約 1 GB）をダウンロードします。生成には時間がかかります。", "AI voice that runs on this Mac. The model (about 1 GB) is downloaded on first use. Generation takes some time."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                case .aquestalk:
+                    TextField(
+                        L("プリセット", "Preset"),
+                        text: Binding(
+                            get: { model.manifest.voice.aquestalkPreset ?? "" },
+                            set: { model.manifest.voice.aquestalkPreset = $0.isEmpty ? nil : $0 }
+                        ),
+                        prompt: Text(L("最後に選択したプリセット", "Last Selected Preset"))
+                    )
+                    Text(L("AquesTalkPlayer アプリを別途インストールしておく必要があります（この Mac 上で動作）。声の種類・話速・高さは、AquesTalkPlayer のプリセットで設定します。プリセット名は、AquesTalkPlayer に表示されるとおりに入力します。空欄の場合は、AquesTalkPlayer で最後に選択したプリセットを使用します。", "Requires the AquesTalkPlayer app to be installed separately (runs on this Mac). Voice type, speaking rate, and pitch are set in AquesTalkPlayer presets. Enter the preset name exactly as shown in AquesTalkPlayer. If left empty, the preset last selected in AquesTalkPlayer is used."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Link(L("AquesTalkPlayer の入手先", "Get AquesTalkPlayer"), destination: URL(string: "https://www.a-quest.com/products/aquestalkplayer.html")!)
+                        .font(.caption)
                 }
                 SliderRow(title: L("音量", "Volume"), value: $model.manifest.voice.volume, range: 0...2, format: percent)
                 HStack {

@@ -66,6 +66,11 @@ public struct TimeMap: Equatable, Sendable {
         return pieces.last?.sourceEnd ?? 0
     }
 
+    /// 素材時刻 t を含むクリップの再生速度。どのクリップにも入っていなければ nil
+    public func rate(source t: Double) -> Double? {
+        pieces.first { t >= $0.sourceStart && t <= $0.sourceEnd }?.rate
+    }
+
     /// 素材時刻の範囲を出力時刻にする。全部が削除されていれば nil
     public func outputRange(start: Double, end: Double) -> (start: Double, end: Double)? {
         let a = output(source: start)

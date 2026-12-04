@@ -44,9 +44,18 @@ public enum VoicevoxCredit {
 }
 
 public extension ProjectManifest {
-    /// 自分で文面を書いていないときに入るクレジット文。キャラクターの声を使っていて、表記が要る声のときだけある
+    /// 自分で文面を書いていないときに入るクレジット文。表記が要る声や 3D モデルを使っているときだけある
     var automaticCreditText: String? {
-        voice.usesCharacterVoice ? voice.terms.credit : nil
+        let texts = [voice.usesCharacterVoice ? voice.terms.credit : nil, avatarCreditText].compactMap { $0 }
+        return texts.isEmpty ? nil : texts.joined(separator: " ／ ")
+    }
+
+    /// 3D モデルのアバターの作者が求めているクレジット表記。求められていなければ nil
+    var avatarCreditText: String? {
+        guard avatar.enabled, avatar.kind == .vrm, avatar.model != nil || avatar.sample != nil,
+              let credit = avatar.credit?.trimmingCharacters(in: .whitespacesAndNewlines), !credit.isEmpty
+        else { return nil }
+        return credit
     }
 
     /// 動画の中に入れるクレジット文。入れないなら nil
@@ -79,6 +88,16 @@ public extension VoiceSettings {
                 summary: L("Qwen3-TTS（Apache License 2.0）で生成する音声です。クレジット表記の義務は確認されていません。AI 生成音声であることを動画の説明に記載することを推奨します。", "This voice is generated with Qwen3-TTS (Apache License 2.0). No credit requirement has been identified. Noting in the video description that the voice is AI-generated is recommended."),
                 links: [
                     .init(title: L("Qwen3-TTS モデルカード", "Qwen3-TTS Model Card"), url: URL(string: "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice")!),
+                ]
+            )
+        case .aquestalk:
+            return VoiceTerms(
+                level: .caution,
+                credit: nil,
+                summary: L("AquesTalkPlayer（株式会社アクエスト）で生成する音声です。無償で使用できるのは、個人が非営利目的で使用する場合に限られます。会社・個人事業・学校・団体での使用、収益化する動画、商品やサービスの宣伝を目的とする動画には、アクエストの使用ライセンスの購入が必要です。クレジット表記の義務は確認されていません。公開前に、アクエストのライセンス規定を確認してください。", "This voice is generated with AquesTalkPlayer (AQUEST Corp.). It is free only for personal, non-commercial use. Use by a company, sole proprietor, school, or organization, monetized videos, and videos that promote a product or service require purchasing a use license from AQUEST. No credit requirement has been identified. Review the AQUEST license terms before publishing."),
+                links: [
+                    .init(title: L("動画での利用（アクエスト）", "Use in Videos (AQUEST)"), url: URL(string: "https://www.a-quest.com/licence_video.html")!),
+                    .init(title: L("個人利用の規定", "Personal Use Terms"), url: URL(string: "https://www.a-quest.com/licence_free.html")!),
                 ]
             )
         }
