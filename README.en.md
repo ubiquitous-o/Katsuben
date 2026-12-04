@@ -13,8 +13,6 @@ A screen recorder and editor for macOS. Katsuben adds zooms, input overlays, a c
 - Requirements: macOS 15 or later, Apple Silicon
 - Interface languages: Japanese, English
 
-The Japanese README is the source of truth. This file is a translation of it.
-
 ## Installation
 
 A prebuilt app is not distributed at this time. Build Katsuben from source with Xcode (16 or later).
