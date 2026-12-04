@@ -565,6 +565,61 @@ final class VRMModelTests: XCTestCase {
         }
     }
 
+    /// ライトの明るさ。下げるとモデルが暗くなり、上げると明るくなる。形（透明な所）は変わらない
+    func testLightBrightness() async throws {
+        XCTAssertEqual(AvatarSettings().light, 1)
+        XCTAssertEqual(AvatarModelRequest(time: 0, width: 10, height: 10, zoom: 0, mouth: 0, blink: 0, hop: 0, talk: 0, motion: 0).light, 1)
+        // 以前のプロジェクト（項目が無い）は標準の明るさ。範囲の外の値は、範囲に収める
+        func decoded(_ json: String) throws -> AvatarSettings { try JSONDecoder().decode(AvatarSettings.self, from: Data(json.utf8)) }
+        XCTAssertEqual(try decoded("{}").light, 1)
+        XCTAssertEqual(try decoded(#"{"light":0.6}"#).light, 0.6)
+        XCTAssertEqual(try decoded(#"{"light":0}"#).light, AvatarSettings.lightRange.lowerBound)
+        XCTAssertEqual(try decoded(#"{"light":99}"#).light, AvatarSettings.lightRange.upperBound)
+        var settings = AvatarSettings()
+        settings.light = 0.6
+        XCTAssertEqual(try JSONDecoder().decode(AvatarSettings.self, from: JSONEncoder().encode(settings)).light, 0.6)
+
+        // 設定の値が、絵の注文に入る
+        var manifest = ProjectManifest()
+        manifest.media.width = 1280
+        manifest.media.height = 720
+        manifest.media.duration = 10
+        manifest.avatar.enabled = true
+        manifest.avatar.kind = .vrm
+        manifest.avatar.light = 0.6
+        let model = try await AvatarModel.load(url: try XCTUnwrap(AvatarSample.available.first?.url))
+        var state = RenderState(manifest: manifest, events: RecordedEvents())
+        state.avatarModel = model
+        XCTAssertEqual(FrameRenderer.avatarModelRequest(time: 1, state: state, canvas: CGSize(width: 1280, height: 720))?.light, 0.6)
+
+        // 絵の全体の明るさ（不透明な所の、赤・緑・青の合計）と、不透明な所の数
+        func measure(_ light: Double) async throws -> (brightness: Double, covered: Int) {
+            var request = AvatarModelRequest(time: 1, width: 150, height: 240, zoom: 0, mouth: 0, blink: 0, hop: 0, talk: 0, motion: 0.6)
+            request.light = light
+            let image = try await render(model, request)
+            var data = [UInt8](repeating: 0, count: 150 * 240 * 4)
+            KatsubenCompositor.context.render(image, toBitmap: &data, rowBytes: 150 * 4, bounds: CGRect(x: 0, y: 0, width: 150, height: 240), format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+            var sum = 0.0
+            var covered = 0
+            for i in stride(from: 0, to: data.count, by: 4) where data[i + 3] > 200 {
+                sum += Double(data[i]) + Double(data[i + 1]) + Double(data[i + 2])
+                covered += 1
+            }
+            return (sum / Double(max(covered, 1)), covered)
+        }
+        let dim = try await measure(0.5)
+        let standard = try await measure(1)
+        let bright = try await measure(1.5)
+        print("LIGHT", dim, standard, bright)
+        XCTAssertGreaterThan(standard.covered, 1000, "モデルが映る")
+        XCTAssertLessThan(dim.brightness, standard.brightness * 0.9, "下げると暗くなる")
+        XCTAssertGreaterThan(bright.brightness, standard.brightness * 1.02, "上げると明るくなる")
+        XCTAssertEqual(Double(dim.covered), Double(standard.covered), accuracy: Double(standard.covered) * 0.01, "形は変わらない")
+        // 標準に戻すと、もとの明るさに戻る
+        let again = try await measure(1)
+        XCTAssertEqual(again.brightness, standard.brightness, accuracy: 1)
+    }
+
     /// アプリに入っているサンプルの 3D モデル。読み込めて、利用条件が読める
     func testBundledSamples() async throws {
         XCTAssertEqual(AvatarSample.available.map(\.id), ["constraint-twist-sample"])

@@ -538,7 +538,7 @@ final class FrameRenderer {
             motion: settings.motionAmount,
             mode: settings.motionMode,
             cue: voiced ? track.cue(at: time) : .none,
-            yaw: settings.yaw, pitch: settings.pitch,
+            yaw: settings.yaw, pitch: settings.pitch, light: settings.light,
             body: avatarBodyPose(time: time, state: state),
             // 音を消している所（速度を変えたクリップ）では、待機の動きだけ
             gesture: settings.motionMode == .auto ? (voiced ? state.avatarMotion?.pose(at: time) : state.avatarMotion?.idlePose(at: time)) : nil

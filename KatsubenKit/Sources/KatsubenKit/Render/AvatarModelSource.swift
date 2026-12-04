@@ -31,6 +31,8 @@ public struct AvatarModelRequest: Sendable, Equatable {
     /// モデルの向き（ラジアン）。yaw は画面の右を向くと正、pitch は上から見下ろすと正
     public var yaw: Double = 0
     public var pitch: Double = 0
+    /// ライトの明るさ。1 が標準
+    public var light: Double = 1
     /// カメラ映像から読み取った姿勢。カメラ映像の動きを写すときだけ入る
     public var body: AvatarBodyPose?
     /// 体のアニメーションの姿勢。自動で動かすときに入る（待機・会話・最後のあいさつ）

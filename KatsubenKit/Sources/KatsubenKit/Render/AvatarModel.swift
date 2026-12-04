@@ -211,6 +211,14 @@ private final class AvatarStage {
 
     private let entity: VRMEntity
     private let renderer: RealityRenderer
+    /// モデルから見た、光の来る向き
+    private let toLight: SIMD3<Float>
+    private let light = Entity()
+    /// いま当てているライトの明るさ（1 が標準）
+    private var lightLevel: Float = 1
+    /// 標準の明るさのときの、まわりの明るさと、光の強さ
+    private static let ambient: Float = 0.12
+    private static let lightIntensity: Float = 1000
     private let camera = PerspectiveCamera()
     private let device: any MTLDevice
     private let commands: any MTLCommandQueue
@@ -358,11 +366,10 @@ private final class AvatarStage {
         camera.camera.fieldOfViewOrientation = .vertical
 
         // 光は、正面の少し上・少し横から。顔に影が落ちすぎない向き
-        let toLight = simd_normalize(front + up * 0.35 + side * 0.3)
-        entity.setMToonLighting(direction: toLight, color: SIMD3(1, 1, 1), ambient: SIMD3(0.12, 0.12, 0.12))
+        toLight = simd_normalize(front + up * 0.35 + side * 0.3)
+        entity.setMToonLighting(direction: toLight, color: SIMD3(1, 1, 1), ambient: SIMD3(repeating: Self.ambient))
         // MToon でない材質（RealityKit が自分で陰影を付けるもの）のための光
-        let light = Entity()
-        light.components.set(DirectionalLightComponent(color: .white, intensity: 1000))
+        light.components.set(DirectionalLightComponent(color: .white, intensity: Self.lightIntensity))
         let center = SIMD3<Float>(centerX, floor + height * 0.6, 0)
         light.look(at: center, from: center + toLight * 5, relativeTo: nil)
         renderer.entities.append(light)
@@ -699,6 +706,15 @@ private final class AvatarStage {
         return target
     }
 
+    /// ライトの明るさを変える。光とまわりの明るさを、同じ割合で変える
+    private func setLight(_ value: Double) {
+        let level = Float(min(max(value.isFinite ? value : 1, AvatarSettings.lightRange.lowerBound), AvatarSettings.lightRange.upperBound))
+        guard level != lightLevel else { return }
+        lightLevel = level
+        entity.setMToonLighting(direction: toLight, color: SIMD3(repeating: level), ambient: SIMD3(repeating: Self.ambient * level))
+        light.components.set(DirectionalLightComponent(color: .white, intensity: Self.lightIntensity * level))
+    }
+
     private func draw(_ request: AvatarModelRequest, completion: @escaping @Sendable (CIImage?) -> Void) throws {
         // 余白は上にだけ欲しいが、カメラは上下に同じだけ広げて描く（見え方を変えないため）。下の余白は、あとで捨てる
         let side = max(request.side, 0)
@@ -711,6 +727,7 @@ private final class AvatarStage {
             return
         }
         frame(request, spread: Float(request.height + extra * 2) / Float(request.height))
+        setLight(request.light)
         pose(request)
         simulate(to: request.time)
         entity.waitForMToonParameterWrites()

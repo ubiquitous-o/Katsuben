@@ -134,6 +134,9 @@ public struct AvatarSettings: Codable, Equatable, Sendable {
     /// 3D モデルの向き（ラジアン）。yaw は画面の右を向くと正、pitch は上から見下ろすと正
     public var yaw: Double = 0
     public var pitch: Double = 0
+    /// 3D モデルに当てるライトの明るさ。1 が標準。下げると、白っぽいモデルの白飛びが収まる
+    public var light: Double = 1
+    public static let lightRange: ClosedRange<Double> = 0.3...1.5
     public var anchor: OverlayAnchor = .bottomRight
     /// キャンバス短辺に対する高さの割合
     public var size: Double = 0.34
@@ -161,7 +164,7 @@ public struct AvatarSettings: Codable, Equatable, Sendable {
     public init() {}
 
     enum CodingKeys: String, CodingKey {
-        case enabled, kind, stamp, character, parts, talkingBody, moodParts, model, sample, credit, framing, zoom, yaw, pitch, anchor, size, marginX, marginY, mirrored, sensitivity, motion, motionMode
+        case enabled, kind, stamp, character, parts, talkingBody, moodParts, model, sample, credit, framing, zoom, yaw, pitch, light, anchor, size, marginX, marginY, mirrored, sensitivity, motion, motionMode
     }
 
     /// 無い項目は既定値にする。項目が増えても、以前のプロジェクトを読める
@@ -189,6 +192,7 @@ public struct AvatarSettings: Codable, Equatable, Sendable {
         zoom = try number(.zoom, legacy ?? d.zoom, 0...1)
         yaw = try number(.yaw, d.yaw, -Double.pi...Double.pi)
         pitch = try number(.pitch, d.pitch, -Self.pitchLimit...Self.pitchLimit)
+        light = try number(.light, d.light, Self.lightRange)
         size = try number(.size, d.size, 0.02...2)
         marginX = try number(.marginX, d.marginX, -2...2)
         marginY = try number(.marginY, d.marginY, -2...2)
@@ -214,6 +218,7 @@ public struct AvatarSettings: Codable, Equatable, Sendable {
         try c.encode(zoom, forKey: .zoom)
         try c.encode(yaw, forKey: .yaw)
         try c.encode(pitch, forKey: .pitch)
+        try c.encode(light, forKey: .light)
         try c.encode(anchor, forKey: .anchor)
         try c.encode(size, forKey: .size)
         try c.encode(marginX, forKey: .marginX)

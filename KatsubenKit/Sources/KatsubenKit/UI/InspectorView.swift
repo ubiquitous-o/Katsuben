@@ -370,6 +370,10 @@ struct InspectorView: View {
                             }
                         }
                     }
+                    SliderRow(title: L("ライトの明るさ", "Light Brightness"), value: $model.manifest.avatar.light, range: AvatarSettings.lightRange, format: percent)
+                    Text(L("モデルに当てる光の明るさです。白っぽいモデルが白飛びするときは、下げてください。", "The brightness of the light on the model. Lower it when a light-colored model looks washed out."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                     if model.manifest.avatarCreditText != nil {
                         CreditControls(model: model, compact: true)
                     }

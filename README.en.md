@@ -175,7 +175,7 @@ The Model menu in the Camera tab offers Choose File… and Use a Sample. The sam
 - Present raises the hand on the inner side of the screen: the hand on the viewer's left when the avatar is on the right side of the screen, and the hand on the viewer's right otherwise.
 - Motions that spread or raise the arms are drawn beyond the avatar's area (the area set by its position and size).
 
-- A 3D model gets mouth, expression, head, arm, and leg motion. The Framing slider sets how close the view is, from the full body to the face. Dragging the model in the preview turns it left/right and up/down (Reset returns it to the front).
+- A 3D model gets mouth, expression, head, arm, and leg motion. The Framing slider sets how close the view is, from the full body to the face. Dragging the model in the preview turns it left/right and up/down (Reset returns it to the front). The Light Brightness slider sets the brightness of the light on the model; lower it when a light-colored model looks washed out.
 - For a 2D character you can choose the combination of parts (body, face, hair, brows, eyes, mouth, back, other), a body to use while speaking, and eyes, brows, and a mouth to swap in for each emotion. The mouth and blinking move for parts that have open/closed frames (marked "animated" in the lists).
 - 2D characters move as a whole (parts do not move separately). With From Camera, the mouth and blinking also follow the person in the video.
 
