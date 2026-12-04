@@ -5,9 +5,10 @@ import SwiftUI
 /// 録画前の設定と、録画の開始・停止
 @MainActor
 final class RecorderModel: ObservableObject {
-    enum SourceTab: String, CaseIterable {
-        case display = "ディスプレイ全体"
-        case window = "ウィンドウ"
+    enum SourceTab: CaseIterable {
+        case display, window
+
+        var label: String { self == .display ? L("ディスプレイ", "Display") : L("ウィンドウ", "Window") }
     }
 
     @Published var tab: SourceTab = .display {
@@ -114,7 +115,7 @@ final class RecorderModel: ObservableObject {
             if await Permissions.requestMedia(.video) {
                 camera.select(deviceID: id)
             } else {
-                errorMessage = "カメラの使用が許可されていない。システム設定 → プライバシーとセキュリティ → カメラ で許可して"
+                errorMessage = L("カメラの使用が許可されていません。システム設定 > プライバシーとセキュリティ > カメラ で許可してください。", "Camera access is not allowed. Allow it in System Settings > Privacy & Security > Camera.")
                 cameraID = ""
             }
         }
@@ -139,7 +140,7 @@ final class RecorderModel: ObservableObject {
         options.keyMode = keyMode
         if !micID.isEmpty {
             guard await Permissions.requestMedia(.audio) else {
-                errorMessage = "マイクの使用が許可されていない。システム設定 → プライバシーとセキュリティ → マイク で許可して"
+                errorMessage = L("マイクの使用が許可されていません。システム設定 > プライバシーとセキュリティ > マイク で許可してください。", "Microphone access is not allowed. Allow it in System Settings > Privacy & Security > Microphone.")
                 return
             }
             options.microphoneID = micID
@@ -170,7 +171,7 @@ final class RecorderModel: ObservableObject {
             try await session.start(source: source, list: list, options: options)
         } catch {
             closeHUD()
-            errorMessage = "録画を開始できなかった: \(error.localizedDescription)"
+            errorMessage = L("録画を開始できませんでした: \(error.localizedDescription)", "Could not start recording: \(error.localizedDescription)")
         }
     }
 
@@ -191,7 +192,7 @@ final class RecorderModel: ObservableObject {
             onFinished?(url)
         } catch {
             closeHUD()
-            errorMessage = "録画の保存に失敗: \(error.localizedDescription)"
+            errorMessage = L("録画を保存できませんでした: \(error.localizedDescription)", "Could not save the recording: \(error.localizedDescription)")
         }
     }
 
@@ -259,10 +260,10 @@ private struct RecordingHUDView: View {
                 Text("\(n)")
                     .font(.title2.bold().monospacedDigit())
                     .frame(width: 28)
-                Text("まもなく録画開始")
+                Text(L("まもなく録画を開始します", "Recording starts soon"))
                     .font(.callout)
                 Spacer()
-                Button("やめる") { model.cancelCountdown() }
+                Button(L("キャンセル", "Cancel")) { model.cancelCountdown() }
             } else if session.isRecording {
                 Circle().fill(.red).frame(width: 10, height: 10)
                 Text(timecode(session.elapsed, tenths: false))
@@ -275,14 +276,14 @@ private struct RecordingHUDView: View {
                 Button {
                     Task { await model.stop() }
                 } label: {
-                    Label("停止", systemImage: "stop.fill")
+                    Label(L("停止", "Stop"), systemImage: "stop.fill")
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(.red)
                 .disabled(model.isBusy)
             } else {
                 ProgressView().controlSize(.small)
-                Text("準備中").font(.callout)
+                Text(L("準備中…", "Preparing…")).font(.callout)
                 Spacer()
             }
         }

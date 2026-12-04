@@ -31,7 +31,7 @@ public final class AppModel: ObservableObject {
             recents = ProjectStore.recentProjects()
             Task { await model.load() }
         } catch {
-            errorMessage = "開けなかった: \(error.localizedDescription)"
+            errorMessage = L("プロジェクトを開けませんでした: \(error.localizedDescription)", "Could not open the project: \(error.localizedDescription)")
         }
     }
 
@@ -42,7 +42,7 @@ public final class AppModel: ObservableObject {
         panel.treatsFilePackagesAsDirectories = false
         panel.allowsMultipleSelection = false
         panel.directoryURL = ProjectStore.defaultDirectory
-        panel.message = "Katsuben のプロジェクト（.katsuben）を選ぶ"
+        panel.message = L("Katsuben プロジェクト（.katsuben）を選択してください", "Select a Katsuben project (.katsuben)")
         if panel.runModal() == .OK, let url = panel.url {
             open(url)
         }
@@ -57,6 +57,7 @@ public final class AppModel: ObservableObject {
 
 struct RootView: View {
     @EnvironmentObject private var app: AppModel
+    @EnvironmentObject private var language: LanguageSettings
 
     var body: some View {
         Group {
@@ -67,20 +68,24 @@ struct RootView: View {
                 HomeView(model: app.recorder)
             }
         }
+        // 表示言語を切り替えたら、画面全体を作り直して新しい言語で表示する
+        .id(language.resolved)
+        .environment(\.locale, Locale(identifier: language.resolved.rawValue))
         .frame(minWidth: 980, minHeight: 640)
-        .alert("問題", isPresented: Binding(get: { app.errorMessage != nil }, set: { if !$0 { app.errorMessage = nil } })) {
+        .alert(L("エラー", "Error"), isPresented: Binding(get: { app.errorMessage != nil }, set: { if !$0 { app.errorMessage = nil } })) {
             Button("OK") { app.errorMessage = nil }
         } message: {
             Text(app.errorMessage ?? "")
         }
-        .alert("問題", isPresented: Binding(get: { app.recorder.errorMessage != nil }, set: { if !$0 { app.recorder.errorMessage = nil } })) {
+        .alert(L("エラー", "Error"), isPresented: Binding(get: { app.recorder.errorMessage != nil }, set: { if !$0 { app.recorder.errorMessage = nil } })) {
             Button("OK") { app.recorder.errorMessage = nil }
         } message: {
             Text(app.recorder.errorMessage ?? "")
         }
         .sheet(isPresented: $app.showLicenses) { LicensesView() }
         .onOpenURL { url in
-            if url.isFileURL { app.open(url) }
+            // Finder などから渡されるのは .katsuben のプロジェクトだけ
+            if url.isFileURL, url.pathExtension.lowercased() == Project.fileExtension { app.open(url) }
         }
     }
 }
@@ -88,6 +93,7 @@ struct RootView: View {
 /// アプリのウィンドウとメニュー。App ターゲットの @main から使う
 public struct KatsubenScene: Scene {
     @ObservedObject private var app = AppModel.shared
+    @ObservedObject private var language = LanguageSettings.shared
 
     public init() {}
 
@@ -95,30 +101,59 @@ public struct KatsubenScene: Scene {
         Window("Katsuben", id: "main") {
             RootView()
                 .environmentObject(app)
+                .environmentObject(language)
         }
         .defaultSize(width: 1280, height: 800)
         .commands {
             CommandGroup(after: .appInfo) {
-                Button("ライセンスと謝辞…") { app.showLicenses = true }
+                Button(L("ライセンスと謝辞…", "Licenses and Acknowledgments…")) { app.showLicenses = true }
             }
             CommandGroup(replacing: .newItem) {
-                Button("新しい録画") { app.closeEditor() }
+                Button(L("新規録画", "New Recording")) { app.closeEditor() }
                     .keyboardShortcut("n")
                     .disabled(app.editor == nil)
-                Button("プロジェクトを開く…") { app.openPanel() }
+                Button(L("プロジェクトを開く…", "Open Project…")) { app.openPanel() }
                     .keyboardShortcut("o")
                 Divider()
-                Button("録画を停止") { Task { await app.recorder.stop() } }
+                Button(L("録画を停止", "Stop Recording")) { Task { await app.recorder.stop() } }
                     .keyboardShortcut(".")
             }
             CommandGroup(replacing: .saveItem) {
-                Button("保存") { app.editor?.saveNow() }
+                Button(L("保存", "Save")) { app.editor?.saveNow() }
                     .keyboardShortcut("s")
                     .disabled(app.editor == nil)
-                Button("書き出す…") { app.editor?.showExport = true }
+                Button(L("書き出し…", "Export…")) { app.editor?.showExport = true }
                     .keyboardShortcut("e")
                     .disabled(app.editor == nil)
             }
         }
+
+        Settings {
+            SettingsView()
+                .environmentObject(language)
+                .id(language.resolved)
+        }
+    }
+}
+
+/// 設定ウィンドウ（⌘,）
+struct SettingsView: View {
+    @EnvironmentObject private var language: LanguageSettings
+
+    var body: some View {
+        Form {
+            Picker(L("表示言語", "Language"), selection: Binding(get: { language.choice }, set: { language.select($0) })) {
+                ForEach(AppLanguage.allCases) { Text($0.label).tag($0) }
+            }
+            Text(L(
+                "アプリ内の表示はすぐに切り替わります。メニューバーの標準項目と保存ダイアログは、アプリの再起動後に切り替わります。",
+                "The app's interface switches immediately. Standard menu bar items and save dialogs switch after you relaunch the app."
+            ))
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+        .formStyle(.grouped)
+        .frame(width: 440)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }

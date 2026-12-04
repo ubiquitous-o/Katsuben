@@ -37,12 +37,12 @@ public enum CompositionBuilder {
         // 画面
         let screenAsset = AVURLAsset(url: project.screenURL)
         guard let screenVideo = try await screenAsset.loadTracks(withMediaType: .video).first else {
-            throw NSError(domain: "Katsuben", code: 20, userInfo: [NSLocalizedDescriptionKey: "画面の映像が見つからない"])
+            throw NSError(domain: "Katsuben", code: 20, userInfo: [NSLocalizedDescriptionKey: L("画面収録の映像が見つかりません。", "The screen recording was not found.")])
         }
         let screenRange = try await screenVideo.load(.timeRange)
         let duration = screenRange.duration
         guard let screenTrack = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else {
-            throw NSError(domain: "Katsuben", code: 21, userInfo: [NSLocalizedDescriptionKey: "トラックを作れない"])
+            throw NSError(domain: "Katsuben", code: 21, userInfo: [NSLocalizedDescriptionKey: L("トラックを作成できませんでした。", "Could not create a track.")])
         }
         try screenTrack.insertTimeRange(screenRange, of: screenVideo, at: .zero)
 

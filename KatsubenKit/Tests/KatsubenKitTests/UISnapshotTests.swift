@@ -1,0 +1,86 @@
+import AppKit
+import SwiftUI
+import XCTest
+@testable import KatsubenKit
+
+/// 編集画面を日本語と英語で画像に描き出す。文言の収まりを目で確かめるためのもの。
+/// KATSUBEN_TEST_UI=1 と KATSUBEN_TEST_OUT（出力先）を入れたときだけ動く
+@MainActor
+final class UISnapshotTests: XCTestCase {
+    func testEditorSnapshots() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard env["KATSUBEN_TEST_UI"] == "1", let outPath = env["KATSUBEN_TEST_OUT"] else {
+            throw XCTSkip("KATSUBEN_TEST_UI と KATSUBEN_TEST_OUT が無い")
+        }
+        let out = URL(fileURLWithPath: outPath)
+        let dir = out.appendingPathComponent("snapshot.katsuben", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        var manifest = ProjectManifest()
+        manifest.name = "snapshot"
+        manifest.media.width = 1600
+        manifest.media.height = 1000
+        manifest.media.duration = 20
+        manifest.media.cameraFile = "camera.mov"
+        manifest.media.hasSystemAudio = true
+        manifest.camera.shape = .cutout
+        manifest.captions.segments = [CaptionSegment(start: 1, end: 3, text: "Katsuben")]
+        manifest.zoom.segments = [ZoomSegment(start: 5, end: 8, scale: 2, centerX: 0.5, centerY: 0.5, auto: false)]
+        // 4 と 8 で分割、8〜11 を削除、13〜15 を速度変更
+        manifest.edits.split(at: 4)
+        manifest.edits.split(at: 8)
+        manifest.edits.add(TimeEdit(start: 8, end: 11, kind: .cut))
+        manifest.edits.add(TimeEdit(start: 13, end: 15, kind: .speed, rate: 4))
+        let project = Project(url: dir, manifest: manifest, events: RecordedEvents())
+
+        let before = LanguageSettings.current
+        defer { LanguageSettings.shared.override(before) }
+
+        for language in [Language.ja, .en] {
+            LanguageSettings.shared.override(language)
+            let model = EditorModel(project: project)
+            // 4〜8 のクリップを選択した状態
+            model.selectClip(at: 5)
+            XCTAssertEqual(model.selection, 4...8)
+
+            let editor = EditorView(model: model)
+                .environmentObject(AppModel.shared)
+                .frame(width: 1280, height: 760)
+            try snapshot(editor, size: CGSize(width: 1280, height: 760), to: out.appendingPathComponent("ui-editor-\(language.rawValue).png"))
+
+            let tabs: [InspectorView.Tab] = [.zoom, .input, .camera]
+            let strip = HStack(spacing: 0) {
+                ForEach(tabs, id: \.self) { tab in
+                    InspectorView(model: model, tab: tab).frame(width: 330)
+                }
+            }
+            .frame(width: 990, height: 900)
+            try snapshot(strip, size: CGSize(width: 990, height: 900), to: out.appendingPathComponent("ui-inspector-a-\(language.rawValue).png"))
+
+            let tabs2: [InspectorView.Tab] = [.captions, .voice]
+            let strip2 = HStack(alignment: .top, spacing: 0) {
+                ForEach(tabs2, id: \.self) { tab in
+                    InspectorView(model: model, tab: tab).frame(width: 330)
+                }
+                SettingsView()
+                    .environmentObject(LanguageSettings.shared)
+                    .frame(width: 440)
+            }
+            .frame(width: 1100, height: 900)
+            try snapshot(strip2, size: CGSize(width: 1100, height: 900), to: out.appendingPathComponent("ui-inspector-b-\(language.rawValue).png"))
+        }
+    }
+
+    private func snapshot<V: View>(_ view: V, size: CGSize, to url: URL) throws {
+        let host = NSHostingView(rootView: view)
+        host.frame = CGRect(origin: .zero, size: size)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: rep)
+        try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: url)
+        window.contentView = nil
+    }
+}

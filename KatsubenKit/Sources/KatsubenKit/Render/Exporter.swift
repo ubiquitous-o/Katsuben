@@ -32,7 +32,7 @@ public final class Exporter: @unchecked Sendable {
         let start = CMTime.zero
         let range = CMTimeRange(start: start, duration: built.duration)
         guard range.duration > .zero else {
-            throw NSError(domain: "Katsuben", code: 30, userInfo: [NSLocalizedDescriptionKey: "書き出す範囲が空"])
+            throw NSError(domain: "Katsuben", code: 30, userInfo: [NSLocalizedDescriptionKey: L("書き出し範囲が空です。", "The export range is empty.")])
         }
 
         let reader = try AVAssetReader(asset: built.asset)
@@ -45,7 +45,7 @@ public final class Exporter: @unchecked Sendable {
         videoOutput.videoComposition = built.videoComposition
         videoOutput.alwaysCopiesSampleData = false
         guard reader.canAdd(videoOutput) else {
-            throw NSError(domain: "Katsuben", code: 31, userInfo: [NSLocalizedDescriptionKey: "映像を読み出せない"])
+            throw NSError(domain: "Katsuben", code: 31, userInfo: [NSLocalizedDescriptionKey: L("映像を読み込めませんでした。", "Could not read the video.")])
         }
         reader.add(videoOutput)
 
@@ -96,7 +96,7 @@ public final class Exporter: @unchecked Sendable {
         ])
         videoInput.expectsMediaDataInRealTime = false
         guard writer.canAdd(videoInput) else {
-            throw NSError(domain: "Katsuben", code: 32, userInfo: [NSLocalizedDescriptionKey: "この設定では書き出せない"])
+            throw NSError(domain: "Katsuben", code: 32, userInfo: [NSLocalizedDescriptionKey: L("この設定では書き出せません。", "Cannot export with these settings.")])
         }
         writer.add(videoInput)
 
@@ -116,11 +116,11 @@ public final class Exporter: @unchecked Sendable {
         }
 
         guard reader.startReading() else {
-            throw reader.error ?? NSError(domain: "Katsuben", code: 33, userInfo: [NSLocalizedDescriptionKey: "読み出しを開始できない"])
+            throw reader.error ?? NSError(domain: "Katsuben", code: 33, userInfo: [NSLocalizedDescriptionKey: L("読み込みを開始できませんでした。", "Could not start reading.")])
         }
         guard writer.startWriting() else {
             reader.cancelReading()
-            throw writer.error ?? NSError(domain: "Katsuben", code: 34, userInfo: [NSLocalizedDescriptionKey: "書き込みを開始できない"])
+            throw writer.error ?? NSError(domain: "Katsuben", code: 34, userInfo: [NSLocalizedDescriptionKey: L("書き込みを開始できませんでした。", "Could not start writing.")])
         }
         writer.startSession(atSourceTime: start)
 
@@ -146,11 +146,11 @@ public final class Exporter: @unchecked Sendable {
         }
         if reader.status == .failed {
             writer.cancelWriting()
-            throw reader.error ?? NSError(domain: "Katsuben", code: 35, userInfo: [NSLocalizedDescriptionKey: "読み出し中に失敗"])
+            throw reader.error ?? NSError(domain: "Katsuben", code: 35, userInfo: [NSLocalizedDescriptionKey: L("読み込み中にエラーが発生しました。", "An error occurred while reading.")])
         }
         await writer.finishWriting()
         if writer.status != .completed {
-            throw writer.error ?? NSError(domain: "Katsuben", code: 36, userInfo: [NSLocalizedDescriptionKey: "書き込み中に失敗"])
+            throw writer.error ?? NSError(domain: "Katsuben", code: 36, userInfo: [NSLocalizedDescriptionKey: L("書き込み中にエラーが発生しました。", "An error occurred while writing.")])
         }
         progress(1)
     }

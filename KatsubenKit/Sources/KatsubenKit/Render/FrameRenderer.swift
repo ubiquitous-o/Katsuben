@@ -203,12 +203,20 @@ final class FrameRenderer {
         return image.transformed(by: CGAffineTransform(translationX: e.minX * 2 + e.width, y: 0).scaledBy(x: -1, y: 1))
     }
 
-    /// 切り抜きワイプを置く場所。高さが size、幅はカメラの縦横比に合わせる。
+    /// 切り抜きワイプで、カメラ映像の枠全体を置く場所。
+    /// 位置と大きさの基準は、映像の枠ではなく人物が映っている範囲（personBox）：
+    /// その範囲の高さが size になり、その範囲の端が画面の端（からの距離）に合う。
+    /// だから枠そのものは画面の外へはみ出してよい。personBox が無ければ枠全体が基準。
     /// 下の位置では、体の切れ目が見えないように画面の下端へ付ける
     static func cutoutRect(settings: CameraSettings, cameraSize: CGSize, unit: CGFloat, canvas: CGSize) -> CGRect {
-        let h = (unit * settings.size).rounded()
-        guard h >= 4, cameraSize.width > 0, cameraSize.height > 0 else { return .null }
-        let w = (h * cameraSize.width / cameraSize.height).rounded()
+        let box = settings.personBox ?? PersonBox(x: 0, y: 0, width: 1, height: 1)
+        let h = unit * settings.size
+        guard h >= 4, cameraSize.width > 0, cameraSize.height > 0, box.width > 0.02, box.height > 0.02 else { return .null }
+        // 鏡にするときは、範囲も左右を入れ替える。縦は下からの距離に直す
+        let boxLeft = settings.mirrored ? 1 - box.x - box.width : box.x
+        let boxBottom = 1 - box.y - box.height
+        let scale = h / (box.height * cameraSize.height)
+        let w = box.width * cameraSize.width * scale
         let margin = unit * settings.margin
         let x: CGFloat
         if settings.anchor.isLeft {
@@ -219,7 +227,12 @@ final class FrameRenderer {
             x = (canvas.width - w) / 2
         }
         let y = settings.anchor.isTop ? canvas.height - margin - h : 0
-        return CGRect(x: x.rounded(), y: y.rounded(), width: w, height: h)
+        return CGRect(
+            x: (x - boxLeft * cameraSize.width * scale).rounded(),
+            y: (y - boxBottom * cameraSize.height * scale).rounded(),
+            width: (cameraSize.width * scale).rounded(),
+            height: (cameraSize.height * scale).rounded()
+        )
     }
 
     /// 人物だけを切り抜いたワイプ。背景は消す

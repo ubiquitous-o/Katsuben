@@ -53,7 +53,7 @@ public enum CanvasAspect: String, Codable, CaseIterable, Sendable {
 
     public var label: String {
         switch self {
-        case .source: "元のまま"
+        case .source: L("オリジナル", "Original")
         case .r16x9: "16:9"
         case .r4x3: "4:3"
         case .r1x1: "1:1"
@@ -75,7 +75,7 @@ public enum CanvasAspect: String, Codable, CaseIterable, Sendable {
 public enum BackgroundKind: String, Codable, CaseIterable, Sendable {
     case solid, gradient
 
-    public var label: String { self == .solid ? "単色" : "グラデーション" }
+    public var label: String { self == .solid ? L("単色", "Solid") : L("グラデーション", "Gradient") }
 }
 
 public struct CanvasSettings: Codable, Equatable, Sendable {
@@ -110,7 +110,7 @@ public struct CursorSettings: Codable, Equatable, Sendable {
 public enum KeyDisplayMode: String, Codable, CaseIterable, Sendable {
     case shortcuts, all
 
-    public var label: String { self == .shortcuts ? "ショートカットのみ" : "すべてのキー" }
+    public var label: String { self == .shortcuts ? L("ショートカットのみ", "Shortcuts Only") : L("すべてのキー", "All Keys") }
 }
 
 public enum OverlayAnchor: String, Codable, CaseIterable, Sendable {
@@ -118,12 +118,12 @@ public enum OverlayAnchor: String, Codable, CaseIterable, Sendable {
 
     public var label: String {
         switch self {
-        case .bottomCenter: "下・中央"
-        case .bottomLeft: "左下"
-        case .bottomRight: "右下"
-        case .topCenter: "上・中央"
-        case .topLeft: "左上"
-        case .topRight: "右上"
+        case .bottomCenter: L("中央下", "Bottom Center")
+        case .bottomLeft: L("左下", "Bottom Left")
+        case .bottomRight: L("右下", "Bottom Right")
+        case .topCenter: L("中央上", "Top Center")
+        case .topLeft: L("左上", "Top Left")
+        case .topRight: L("右上", "Top Right")
         }
     }
 
@@ -152,11 +152,26 @@ public enum WipeShape: String, Codable, CaseIterable, Sendable {
 
     public var label: String {
         switch self {
-        case .circle: "円"
-        case .rounded: "角丸"
-        case .square: "四角"
-        case .cutout: "切り抜き"
+        case .circle: L("円形", "Circle")
+        case .rounded: L("角丸", "Rounded")
+        case .square: L("四角形", "Square")
+        case .cutout: L("切り抜き", "Cutout")
         }
+    }
+}
+
+/// カメラ映像の中の範囲（0...1、左上原点、左右を反転する前）
+public struct PersonBox: Codable, Equatable, Sendable {
+    public var x: Double
+    public var y: Double
+    public var width: Double
+    public var height: Double
+
+    public init(x: Double, y: Double, width: Double, height: Double) {
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
     }
 }
 
@@ -164,14 +179,17 @@ public struct CameraSettings: Codable, Equatable, Sendable {
     public var enabled: Bool = true
     public var shape: WipeShape = .circle
     public var anchor: OverlayAnchor = .bottomRight
-    /// キャンバス短辺に対する直径の割合（切り抜きでは高さの割合）
+    /// キャンバス短辺に対する直径の割合（切り抜きでは、人物の高さの割合）
     public var size: Double = 0.24
-    /// キャンバス短辺に対する端からの距離の割合
+    /// キャンバス短辺に対する端からの距離の割合（切り抜きでは負の値で画面の外へ出せる）
     public var margin: Double = 0.035
     public var mirrored: Bool = true
     /// キャンバス短辺に対する枠線の太さの割合
     public var border: Double = 0.004
     public var borderColor: RGBA = .white
+    /// 切り抜きで、人物がふだん映っている範囲。位置と大きさの基準にする。
+    /// nil のあいだは映像の枠全体が基準（編集画面が録画を調べて入れる）
+    public var personBox: PersonBox?
 
     public init() {}
 }
@@ -260,7 +278,7 @@ public struct AudioSettings: Codable, Equatable, Sendable {
 public enum VoiceMode: String, Codable, CaseIterable, Sendable {
     case original, character
 
-    public var label: String { self == .original ? "自分の声" : "キャラクターの声" }
+    public var label: String { self == .original ? L("収録音声", "Recorded Audio") : L("キャラクター音声", "Character Voice") }
 }
 
 public enum VoiceEngineKind: String, Codable, CaseIterable, Sendable {
@@ -268,8 +286,8 @@ public enum VoiceEngineKind: String, Codable, CaseIterable, Sendable {
 
     public var label: String {
         switch self {
-        case .voicevox: "VOICEVOX（キャラクター）"
-        case .qwen: "AI 音声（Qwen3-TTS・Mac 内）"
+        case .voicevox: L("VOICEVOX（キャラクター）", "VOICEVOX (Character)")
+        case .qwen: L("AI 音声（Qwen3-TTS・ローカル）", "AI Voice (Qwen3-TTS, On-Device)")
         }
     }
 
@@ -327,9 +345,9 @@ public enum CreditTiming: String, Codable, CaseIterable, Sendable {
 
     public var label: String {
         switch self {
-        case .always: "ずっと"
-        case .start: "最初の 5 秒"
-        case .end: "最後の 5 秒"
+        case .always: L("常時", "Always")
+        case .start: L("冒頭 5 秒", "First 5 Seconds")
+        case .end: L("末尾 5 秒", "Last 5 Seconds")
         }
     }
 }
@@ -400,17 +418,68 @@ public struct TimeEdit: Codable, Equatable, Identifiable, Sendable {
         self.rate = rate
     }
 
-    public var label: String { kind == .cut ? "カット" : "×\(Int(rate))" }
+    public var label: String { kind == .cut ? L("削除", "Deleted") : "×\(Int(rate))" }
 }
 
 public struct EditSettings: Codable, Equatable, Sendable {
     /// 重ならない区間。開始時刻の順
     public var ranges: [TimeEdit] = []
+    /// レーザーツールで入れた分割位置（元の録画の時刻、昇順）。
+    /// クリップの境目になるだけで、書き出しの内容は変わらない
+    public var splits: [Double] = []
 
     public static let minimumLength = 0.1
     public static let rates: [Double] = [2, 4, 8, 16]
 
     public init() {}
+
+    /// 分割位置が無い古いプロジェクトも読める
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        ranges = try c.decodeIfPresent([TimeEdit].self, forKey: .ranges) ?? []
+        splits = try c.decodeIfPresent([Double].self, forKey: .splits) ?? []
+    }
+
+    /// 分割する。削除・速度変更の区間の中なら、その区間を 2 つに分ける。
+    /// すでにある境目に近すぎるときは何もしない（false を返す）
+    @discardableResult
+    public mutating func split(at t: Double) -> Bool {
+        let near = splits + ranges.flatMap { [$0.start, $0.end] }
+        guard !near.contains(where: { abs($0 - t) < Self.minimumLength }) else { return false }
+        if let index = ranges.firstIndex(where: { $0.start < t && t < $0.end }) {
+            var right = ranges[index]
+            right.id = UUID()
+            right.start = t
+            ranges[index].end = t
+            ranges.insert(right, at: index + 1)
+        } else {
+            splits.append(t)
+            splits.sort()
+        }
+        return true
+    }
+
+    /// start〜end（トリムの範囲）の中で、時刻 t を含むクリップ。
+    /// クリップは、分割位置と、削除・速度変更の区間の端で区切られる。
+    /// 削除・速度変更の区間そのものなら editID が入る
+    public func clip(at t: Double, start: Double, end: Double) -> (range: ClosedRange<Double>, editID: UUID?)? {
+        guard end > start, t >= start, t <= end else { return nil }
+        if let edit = ranges.first(where: { $0.start <= t && t < $0.end }) {
+            let low = max(start, edit.start), high = min(end, edit.end)
+            return high > low ? (low...high, edit.id) : nil
+        }
+        let bounds = (splits + ranges.flatMap { [$0.start, $0.end] }).filter { $0 > start && $0 < end }
+        let low = bounds.filter { $0 <= t }.max() ?? start
+        let high = bounds.filter { $0 > t }.min() ?? end
+        return high > low ? (low...high, nil) : nil
+    }
+
+    /// 画面に出す分割位置。削除・速度変更の区間の中や端にあるものは、区間の表示で足りるので除く
+    public func visibleSplits(start: Double, end: Double) -> [Double] {
+        splits.filter { s in
+            s > start && s < end && !ranges.contains { $0.start - 1e-6 <= s && s <= $0.end + 1e-6 }
+        }
+    }
 
     /// 区間を足す。重なる既存の区間は、新しい区間のぶんだけ削る（またぐものは 2 つに分かれる）
     public mutating func add(_ edit: TimeEdit) {
@@ -434,6 +503,8 @@ public struct EditSettings: Codable, Equatable, Sendable {
         }
         result.append(edit)
         ranges = result.sorted { $0.start < $1.start }
+        // 新しい区間の内側にあった分割位置は、もう境目ではない
+        splits.removeAll { $0 > edit.start + 1e-6 && $0 < edit.end - 1e-6 }
     }
 }
 
@@ -448,7 +519,7 @@ public enum ExportResolution: Int, Codable, CaseIterable, Sendable {
 
     public var label: String {
         switch self {
-        case .source: "元のまま"
+        case .source: L("オリジナル", "Original")
         case .p720: "720p"
         case .p1080: "1080p"
         case .p1440: "1440p"
@@ -462,9 +533,9 @@ public enum ExportQuality: String, Codable, CaseIterable, Sendable {
 
     public var label: String {
         switch self {
-        case .low: "軽い"
-        case .medium: "標準"
-        case .high: "高画質"
+        case .low: L("軽量", "Low")
+        case .medium: L("標準", "Standard")
+        case .high: L("高画質", "High")
         }
     }
 

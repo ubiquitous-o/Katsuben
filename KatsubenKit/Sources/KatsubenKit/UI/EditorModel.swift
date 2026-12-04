@@ -3,6 +3,14 @@ import AVFoundation
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// タイムラインの映像トラックで使うツール
+enum EditTool {
+    /// クリップを選ぶ。ドラッグで範囲を選ぶ
+    case select
+    /// クリックした位置でクリップを分割する
+    case razor
+}
+
 /// 編集画面の状態。マニフェストを書き換えると、プレビューと保存に反映される
 @MainActor
 public final class EditorModel: ObservableObject {
@@ -19,6 +27,8 @@ public final class EditorModel: ObservableObject {
     /// タイムラインで選んでいる範囲（元の録画の時刻）。カット・早送りの対象
     @Published var selection: ClosedRange<Double>?
     @Published var selectedEditID: UUID?
+    /// タイムラインの映像トラックで使うツール（V = 選択、C = レーザー）
+    @Published var tool: EditTool = .select
     @Published var isReady = false
     /// 時間のかかる処理の進み具合（文字起こし・音声合成）
     @Published var busy: String?
@@ -27,6 +37,8 @@ public final class EditorModel: ObservableObject {
     /// 表示中のキャラクター利用規約
     @Published var policyText: PolicyText?
     @Published var showExport = false
+    /// 切り抜きワイプのために、カメラ映像の人物の範囲を調べている最中か
+    @Published var isMeasuringPerson = false
 
     let player = AVPlayer()
     private let box: RenderStateBox
@@ -37,6 +49,9 @@ public final class EditorModel: ObservableObject {
     private var saveTask: Task<Void, Never>?
     private var rebuildTask: Task<Void, Never>?
     private var work: Task<Void, Never>?
+    private var personTask: Task<Void, Never>?
+    /// この編集のあいだに人物の範囲を調べたか（見つからなくても、勝手に繰り返さない）
+    private var personMeasured = false
     private var refreshScheduled = false
     private var pendingSeek: Double?
     private var isSeeking = false
@@ -72,12 +87,14 @@ public final class EditorModel: ObservableObject {
         await rebuild()
         updateBoundaries()
         isReady = true
+        measurePersonBox()
         seek(to: manifest.trimStart)
     }
 
     func close() {
         player.pause()
         work?.cancel()
+        personTask?.cancel()
         saveNow()
         if let timeObserver { player.removeTimeObserver(timeObserver) }
         timeObserver = nil
@@ -93,12 +110,13 @@ public final class EditorModel: ObservableObject {
         do {
             try ProjectStore.saveManifest(manifest, to: url)
         } catch {
-            notice = "保存に失敗: \(error.localizedDescription)"
+            notice = L("保存できませんでした: \(error.localizedDescription)", "Could not save: \(error.localizedDescription)")
         }
     }
 
     private func manifestChanged(from old: ProjectManifest) {
         box.state = RenderState(manifest: manifest, events: events)
+        if old.camera.shape != manifest.camera.shape { measurePersonBox() }
         if old.edits != manifest.edits || old.trim != manifest.trim { updateBoundaries() }
         if needsRebuild(old, manifest) {
             rebuildTask?.cancel()
@@ -141,7 +159,7 @@ public final class EditorModel: ObservableObject {
             await player.seek(to: CMTime(seconds: time, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
             if wasPlaying { player.play() }
         } catch {
-            notice = "プレビューを準備できない: \(error.localizedDescription)"
+            notice = L("プレビューを準備できませんでした: \(error.localizedDescription)", "Could not prepare the preview: \(error.localizedDescription)")
         }
     }
 
@@ -240,6 +258,28 @@ public final class EditorModel: ObservableObject {
         seek(to: currentTime + delta)
     }
 
+    // MARK: - 切り抜きワイプ
+
+    /// カメラ映像を調べて、人物がふだん映っている範囲を設定に入れる。切り抜きはこの範囲を基準に置く。
+    /// force が false なら、まだ調べていないときだけ動く
+    func measurePersonBox(force: Bool = false) {
+        guard manifest.camera.shape == .cutout, let cameraURL = project.cameraURL, personTask == nil else { return }
+        if !force, manifest.camera.personBox != nil || personMeasured { return }
+        isMeasuringPerson = true
+        personTask = Task { [weak self] in
+            let box = await PersonBoxAnalyzer.analyze(cameraURL: cameraURL)
+            guard let self else { return }
+            self.personTask = nil
+            self.isMeasuringPerson = false
+            self.personMeasured = true
+            if let box {
+                self.manifest.camera.personBox = box
+            } else if force {
+                self.notice = L("カメラ映像から人物を検出できませんでした。", "No person was detected in the camera video.")
+            }
+        }
+    }
+
     // MARK: - カット・早送り
 
     var selectedEdit: TimeEdit? {
@@ -249,6 +289,7 @@ public final class EditorModel: ObservableObject {
     /// 選んでいる範囲をカット（rate が nil）または早送りにする
     func applyEdit(rate: Double?) {
         guard let range = selection, range.upperBound - range.lowerBound >= EditSettings.minimumLength else { return }
+        if rate == nil, !canRemove(range) { return }
         let edit = TimeEdit(start: range.lowerBound, end: range.upperBound, kind: rate == nil ? .cut : .speed, rate: rate ?? 4)
         manifest.edits.add(edit)
         selection = nil
@@ -259,6 +300,8 @@ public final class EditorModel: ObservableObject {
     /// 選んでいる区間の種類を変える
     func changeSelectedEdit(rate: Double?) {
         guard let index = manifest.edits.ranges.firstIndex(where: { $0.id == selectedEditID }) else { return }
+        let edit = manifest.edits.ranges[index]
+        if rate == nil, edit.kind != .cut, !canRemove(edit.start...edit.end) { return }
         manifest.edits.ranges[index].kind = rate == nil ? .cut : .speed
         if let rate { manifest.edits.ranges[index].rate = rate }
     }
@@ -281,13 +324,65 @@ public final class EditorModel: ObservableObject {
         manifest.trim.end = t >= duration - 0.01 ? nil : t
     }
 
-    /// Delete キー。選んでいるカット・早送りがあればそれを、無ければ選んでいるズームを消す
+    /// レーザーツール。その時刻でクリップを分割する
+    func split(at time: Double) {
+        let limit = EditSettings.minimumLength
+        guard time > manifest.trimStart + limit, time < manifest.trimEnd - limit else { return }
+        guard manifest.edits.split(at: time) else { return }
+        selection = nil
+        selectedEditID = nil
+        selectedZoomID = nil
+    }
+
+    /// 分割を取り消して、前後のクリップをつなぐ
+    func removeSplit(_ time: Double) {
+        manifest.edits.splits.removeAll { abs($0 - time) < 1e-6 }
+        selection = nil
+    }
+
+    /// 選択ツール。その時刻にあるクリップを選ぶ。選択中のクリップをもう一度クリックすると解除する
+    func selectClip(at time: Double) {
+        selectedZoomID = nil
+        guard let clip = manifest.edits.clip(at: time, start: manifest.trimStart, end: manifest.trimEnd) else {
+            clearClipSelection()
+            return
+        }
+        if let id = clip.editID {
+            selection = nil
+            selectedEditID = selectedEditID == id ? nil : id
+        } else {
+            selectedEditID = nil
+            selection = selection == clip.range ? nil : clip.range
+        }
+    }
+
+    func clearClipSelection() {
+        selection = nil
+        selectedEditID = nil
+    }
+
+    /// Delete / Backspace。選択中のクリップ（または範囲）を削除する。
+    /// 速度変更の区間は削除に変える。クリップの選択が無ければ、選択中のズームを削除する
     func deleteSelection() {
-        if selectedEditID != nil {
-            removeSelectedEdit()
+        if let edit = selectedEdit {
+            if edit.kind == .speed { changeSelectedEdit(rate: nil) }
+        } else if selection != nil {
+            applyEdit(rate: nil)
         } else {
             deleteSelectedZoom()
         }
+    }
+
+    /// その範囲を削除しても、書き出す映像が残るか。残らないなら知らせて false
+    private func canRemove(_ range: ClosedRange<Double>) -> Bool {
+        var edits = manifest.edits
+        edits.add(TimeEdit(start: range.lowerBound, end: range.upperBound, kind: .cut))
+        let remaining = TimeMap(start: manifest.trimStart, end: manifest.trimEnd, edits: edits.ranges).outputDuration
+        if remaining < 0.2 {
+            notice = L("すべての範囲は削除できません。", "The entire range cannot be deleted.")
+            return false
+        }
+        return true
     }
 
     // MARK: - ズーム
@@ -352,12 +447,12 @@ public final class EditorModel: ObservableObject {
             audioURL = project.screenURL
             offset = 0
         } else {
-            notice = "文字起こしする音声が無い（マイクも Mac の音も録音されていない）"
+            notice = L("文字起こしの対象となる音声がありません（マイクとシステム音声のどちらも収録されていません）。", "There is no audio to transcribe (neither microphone nor system audio was recorded).")
             return
         }
         let model = manifest.captions.model
         let language = manifest.captions.language
-        busy = "文字起こしを準備中"
+        busy = L("文字起こしを準備中…", "Preparing transcription…")
         work = Task { [weak self] in
             do {
                 let captions = try await Transcriber.transcribe(audioURL: audioURL, model: model, language: language, timeOffset: offset) { phase in
@@ -368,10 +463,10 @@ public final class EditorModel: ObservableObject {
                 guard let self, !Task.isCancelled else { return }
                 self.manifest.captions.segments = captions
                 self.manifest.captions.enabled = true
-                if captions.isEmpty { self.notice = "声が見つからなかった" }
+                if captions.isEmpty { self.notice = L("音声から発話を検出できませんでした。", "No speech was detected in the audio.") }
             } catch is CancellationError {
             } catch {
-                self?.notice = "文字起こしに失敗: \(error.localizedDescription)"
+                self?.notice = L("文字起こしに失敗しました: \(error.localizedDescription)", "Transcription failed: \(error.localizedDescription)")
             }
             self?.busy = nil
         }
@@ -401,7 +496,7 @@ public final class EditorModel: ObservableObject {
             }
             try Transcriber.srt(captions).write(to: out, atomically: true, encoding: .utf8)
         } catch {
-            notice = "SRT の保存に失敗: \(error.localizedDescription)"
+            notice = L("SRT を書き出せませんでした: \(error.localizedDescription)", "Could not export the SRT file: \(error.localizedDescription)")
         }
     }
 
@@ -427,7 +522,7 @@ public final class EditorModel: ObservableObject {
         Task { [weak self] in
             do {
                 let result = try await VoiceSynth.voicevoxPolicy(baseURL: base, styleID: style)
-                self?.policyText = PolicyText(title: "\(result.character) の利用規約", text: result.policy)
+                self?.policyText = PolicyText(title: L("\(result.character) の利用規約", "Terms of Use: \(result.character)"), text: result.policy)
             } catch {
                 self?.notice = error.localizedDescription
             }
@@ -439,13 +534,13 @@ public final class EditorModel: ObservableObject {
         guard busy == nil else { return }
         let captions = manifest.captions.segments.sorted { $0.start < $1.start }
         guard !captions.isEmpty else {
-            notice = "先に字幕を作って。声は字幕の文面を読み上げて作る"
+            notice = L("字幕がありません。キャラクター音声は字幕のテキストから生成します。先に文字起こしを実行してください。", "There are no captions. Character voices are generated from caption text. Run transcription first.")
             return
         }
         let settings = manifest.voice
         let directory = project.voiceDirectory
         let existing = Dictionary(manifest.voice.clips.map { ($0.captionID, $0) }, uniquingKeysWith: { a, _ in a })
-        busy = "声を作成中 0/\(captions.count)"
+        busy = L("音声を生成中… 0/\(captions.count)", "Generating voice… 0/\(captions.count)")
         work = Task { [weak self] in
             var clips: [VoiceClip] = []
             do {
@@ -458,7 +553,7 @@ public final class EditorModel: ObservableObject {
                         clips.append(old)
                         continue
                     }
-                    self?.busy = "声を作成中 \(i + 1)/\(captions.count)"
+                    self?.busy = L("音声を生成中… \(i + 1)/\(captions.count)", "Generating voice… \(i + 1)/\(captions.count)")
                     let file = "\(caption.id.uuidString).wav"
                     let duration = try await VoiceSynth.shared.synthesize(text: text, settings: settings, to: directory.appendingPathComponent(file)) { status in
                         Task { @MainActor in

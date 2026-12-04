@@ -102,7 +102,7 @@ public final class RecordingSession: ObservableObject {
     /// 録画を止めてプロジェクトを書き出す
     public func stop() async throws -> URL {
         guard isRecording, let screen, let url = projectURL else {
-            throw NSError(domain: "Katsuben", code: 3, userInfo: [NSLocalizedDescriptionKey: "録画していない"])
+            throw NSError(domain: "Katsuben", code: 3, userInfo: [NSLocalizedDescriptionKey: L("録画中ではありません。", "No recording is in progress.")])
         }
         isRecording = false
         timer?.invalidate()

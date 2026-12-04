@@ -321,6 +321,44 @@ final class RenderExportTests: XCTestCase {
         rect = FrameRenderer.cutoutRect(settings: settings, cameraSize: camera, unit: 720, canvas: canvas)
         XCTAssertEqual(rect, CGRect(x: 36, y: 720 - 36 - 360, width: 640, height: 360))
 
+        // 人物の範囲があれば、それが基準になる：範囲の高さが size、範囲の端が画面の端に合う。
+        // 映像の枠そのものは、画面の外へはみ出してよい
+        settings.personBox = PersonBox(x: 0.25, y: 0.1, width: 0.5, height: 0.9)
+        settings.mirrored = false
+        settings.anchor = .bottomRight
+        settings.margin = 0
+        rect = FrameRenderer.cutoutRect(settings: settings, cameraSize: camera, unit: 720, canvas: canvas)
+        // 人物の範囲の高さ = 枠の高さ × 0.9 = 360
+        XCTAssertEqual(rect.height * 0.9, 360, accuracy: 1)
+        // 人物の範囲の右端（枠の 75% の位置）が、画面の右端
+        XCTAssertEqual(rect.minX + rect.width * 0.75, 1280, accuracy: 1.5)
+        // 人物の範囲の下端（枠の下端）が、画面の下端
+        XCTAssertEqual(rect.minY, 0, accuracy: 1)
+        XCTAssertGreaterThan(rect.maxX, 1280)
+        // 鏡にすると、範囲も左右が入れ替わる（左から 25% → 右から 25%）
+        settings.mirrored = true
+        settings.anchor = .bottomLeft
+        rect = FrameRenderer.cutoutRect(settings: settings, cameraSize: camera, unit: 720, canvas: canvas)
+        XCTAssertEqual(rect.minX + rect.width * 0.25, 0, accuracy: 1.5)
+        // マイナスの距離で、画面の外へ出せる
+        settings.margin = -0.1
+        rect = FrameRenderer.cutoutRect(settings: settings, cameraSize: camera, unit: 720, canvas: canvas)
+        XCTAssertEqual(rect.minX + rect.width * 0.25, -72, accuracy: 1.5)
+        settings.personBox = nil
+        settings.margin = 0.05
+        settings.mirrored = CameraSettings().mirrored
+
+        // 何枚かの範囲から、ふだんの範囲を決める。大きく外れた 1 枚には引っぱられない
+        var boxes = (0..<20).map { _ in PersonBox(x: 0.3, y: 0.2, width: 0.4, height: 0.8) }
+        boxes.append(PersonBox(x: 0, y: 0, width: 1, height: 1))
+        let typical = try XCTUnwrap(PersonBoxAnalyzer.typical(boxes))
+        XCTAssertEqual(typical.x, 0.3, accuracy: 1e-9)
+        XCTAssertEqual(typical.width, 0.4, accuracy: 1e-9)
+        XCTAssertEqual(typical.y, 0.2, accuracy: 1e-9)
+        XCTAssertNil(PersonBoxAnalyzer.typical([]))
+        // 人物の範囲が無い古い設定も読める
+        XCTAssertNil(try JSONDecoder().decode(CameraSettings.self, from: saved).personBox)
+
         // 人物が映っていないカメラ映像では、何も描かれない（四角い映像が出てこない）
         var manifest = ProjectManifest()
         manifest.media.width = 1280
@@ -370,17 +408,24 @@ final class RenderExportTests: XCTestCase {
             return CIImage(cgImage: cg)
         }
 
+        let measureStart = Date()
+        let box = await PersonBoxAnalyzer.analyze(cameraURL: cameraURL)
+        print("PERSON BOX: \(String(describing: box)) in \(Int(Date().timeIntervalSince(measureStart) * 1000)) ms")
+        XCTAssertNotNil(box, "カメラ映像に人物が見つからない")
+
         let renderer = FrameRenderer()
         let times = [0.2, 0.5, 0.8].map { project.manifest.media.duration * $0 }
         for (n, t) in times.enumerated() {
             let screen = try await frame(project.screenURL, at: t)
             let camera = try await frame(cameraURL, at: t - project.manifest.media.cameraOffset)
-            for (name, anchor, size) in [("bottom", OverlayAnchor.bottomRight, 0.5), ("top", OverlayAnchor.topLeft, 0.35)] {
+            for (name, anchor, size) in [("bottom", OverlayAnchor.bottomRight, 0.5), ("left", OverlayAnchor.bottomLeft, 0.4), ("top", OverlayAnchor.topLeft, 0.35)] {
                 var manifest = project.manifest
                 manifest.camera.enabled = true
                 manifest.camera.shape = .cutout
                 manifest.camera.anchor = anchor
                 manifest.camera.size = size
+                manifest.camera.margin = 0
+                manifest.camera.personBox = box
                 let state = RenderState(manifest: manifest, events: project.events)
                 let image = renderer.render(screen: screen, camera: camera, time: t, state: state, canvas: canvas)
                 let started = Date()
@@ -388,6 +433,104 @@ final class RenderExportTests: XCTestCase {
                 print("CUTOUT \(n) \(name): \(Int(Date().timeIntervalSince(started) * 1000)) ms, canvas \(Int(canvas.width))x\(Int(canvas.height)), camera \(Int(camera.extent.width))x\(Int(camera.extent.height))")
             }
         }
+    }
+
+    /// 人物が写った画像 1 枚で、範囲の検出と配置を確かめる。KATSUBEN_TEST_IMAGE に画像のパスを入れたときだけ動く
+    func testPersonBoxOnImage() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let path = env["KATSUBEN_TEST_IMAGE"], let outPath = env["KATSUBEN_TEST_OUT"] else {
+            throw XCTSkip("KATSUBEN_TEST_IMAGE と KATSUBEN_TEST_OUT が無い")
+        }
+        let camera = try XCTUnwrap(CIImage(contentsOf: URL(fileURLWithPath: path)))
+        let started = Date()
+        let box = try XCTUnwrap(PersonBoxAnalyzer.box(in: camera), "画像に人物が見つからない")
+        print("PERSON BOX: \(box) in \(Int(Date().timeIntervalSince(started) * 1000)) ms")
+
+        let canvas = CGSize(width: 1280, height: 720)
+        let screen = CIImage(color: CIColor(red: 0.1, green: 0.2, blue: 0.5)).cropped(to: CGRect(origin: .zero, size: canvas))
+        let renderer = FrameRenderer()
+        for (name, anchor) in [("left", OverlayAnchor.bottomLeft), ("right", OverlayAnchor.bottomRight), ("top", OverlayAnchor.topRight)] {
+            var manifest = ProjectManifest()
+            manifest.media.width = 1280
+            manifest.media.height = 720
+            manifest.media.duration = 1
+            manifest.canvas.padding = 0
+            manifest.keys.enabled = false
+            manifest.camera.shape = .cutout
+            manifest.camera.mirrored = false
+            manifest.camera.anchor = anchor
+            manifest.camera.size = 0.6
+            manifest.camera.margin = 0
+            manifest.camera.personBox = box
+            let state = RenderState(manifest: manifest, events: RecordedEvents())
+            let image = renderer.render(screen: screen, camera: camera, time: 0, state: state, canvas: canvas)
+            try writePNG(image, size: canvas, to: URL(fileURLWithPath: outPath).appendingPathComponent("personbox-\(name).png"))
+        }
+    }
+
+    /// レーザーツールの分割と、クリップの選択
+    func testSplitsAndClips() throws {
+        var edits = EditSettings()
+        // 0〜10 の録画を 3 と 6 で分割 → クリップは 0〜3 / 3〜6 / 6〜10
+        XCTAssertTrue(edits.split(at: 6))
+        XCTAssertTrue(edits.split(at: 3))
+        XCTAssertEqual(edits.splits, [3, 6])
+        // 既存の境目に近すぎる位置では分割しない
+        XCTAssertFalse(edits.split(at: 3.05))
+        XCTAssertEqual(edits.splits, [3, 6])
+
+        var clip = try XCTUnwrap(edits.clip(at: 4, start: 0, end: 10))
+        XCTAssertEqual(clip.range, 3...6)
+        XCTAssertNil(clip.editID)
+        clip = try XCTUnwrap(edits.clip(at: 8, start: 0, end: 9))
+        XCTAssertEqual(clip.range, 6...9, "トリムの終了点がクリップの端になる")
+        XCTAssertNil(edits.clip(at: 9.5, start: 0, end: 9), "トリムの外にクリップは無い")
+
+        // 中央のクリップを削除 → 書き出しは 7 秒。分割位置は区間の端として残る
+        edits.add(TimeEdit(start: 3, end: 6, kind: .cut))
+        XCTAssertEqual(TimeMap(start: 0, end: 10, edits: edits.ranges).outputDuration, 7, accuracy: 1e-9)
+        XCTAssertEqual(edits.splits, [3, 6])
+        XCTAssertTrue(edits.visibleSplits(start: 0, end: 10).isEmpty, "区間の端にある分割位置は、区間の表示で足りる")
+        clip = try XCTUnwrap(edits.clip(at: 4, start: 0, end: 10))
+        XCTAssertEqual(clip.editID, edits.ranges[0].id)
+        clip = try XCTUnwrap(edits.clip(at: 1, start: 0, end: 10))
+        XCTAssertEqual(clip.range, 0...3)
+
+        // 区間の中で分割すると、区間が 2 つになる（書き出しは変わらない）
+        XCTAssertTrue(edits.split(at: 4.5))
+        XCTAssertEqual(edits.ranges.map(\.start), [3, 4.5])
+        XCTAssertEqual(edits.ranges.map(\.end), [4.5, 6])
+        XCTAssertNotEqual(edits.ranges[0].id, edits.ranges[1].id)
+        XCTAssertEqual(TimeMap(start: 0, end: 10, edits: edits.ranges).outputDuration, 7, accuracy: 1e-9)
+
+        // 範囲をまとめて編集すると、内側の分割位置は消える
+        var wide = EditSettings()
+        wide.split(at: 2)
+        wide.split(at: 5)
+        wide.split(at: 8)
+        wide.add(TimeEdit(start: 2, end: 8, kind: .speed, rate: 4))
+        XCTAssertEqual(wide.splits, [2, 8])
+
+        // 保存して読み直せる。分割位置が無い古いプロジェクトも読める
+        let data = try JSONEncoder().encode(edits)
+        XCTAssertEqual(try JSONDecoder().decode(EditSettings.self, from: data), edits)
+        let old = try JSONDecoder().decode(EditSettings.self, from: Data(#"{"ranges":[]}"#.utf8))
+        XCTAssertEqual(old, EditSettings())
+    }
+
+    /// 表示言語の切り替え
+    func testLanguageSwitch() {
+        let settings = LanguageSettings.shared
+        let before = LanguageSettings.current
+        defer { settings.override(before) }
+        settings.override(.en)
+        XCTAssertEqual(L("削除", "Delete"), "Delete")
+        XCTAssertEqual(WipeShape.cutout.label, "Cutout")
+        XCTAssertEqual(TimeEdit(start: 0, end: 1, kind: .cut).label, "Deleted")
+        settings.override(.ja)
+        XCTAssertEqual(L("削除", "Delete"), "削除")
+        XCTAssertEqual(WipeShape.cutout.label, "切り抜き")
+        XCTAssertEqual(OverlayAnchor.bottomRight.label, "右下")
     }
 
     func testTimeMap() throws {
@@ -530,6 +673,59 @@ final class RenderExportTests: XCTestCase {
         x = try await blueCenter(at: 2.25)
         XCTAssertEqual(x, expected(source: 3.75), accuracy: frame * 3)
         print("EXPORTED: \(out.path)")
+    }
+
+    /// 人から受け取ったプロジェクトが、フォルダの外のファイルや外のサーバーを指していても、使わない
+    func testUntrustedProject() throws {
+        XCTAssertTrue(Project.isSafeFileName("screen.mov"))
+        for bad in ["", ".", "..", "../screen.mov", "/etc/hosts", "voice/a.wav", "a\\b.wav"] {
+            XCTAssertFalse(Project.isSafeFileName(bad), bad)
+        }
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("katsuben-untrusted-\(UUID().uuidString)", isDirectory: true)
+        let dir = root.appendingPathComponent("evil.katsuben", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir.appendingPathComponent("voice"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let outside = root.appendingPathComponent("outside.mov")
+        try Data("x".utf8).write(to: outside)
+        try Data("x".utf8).write(to: dir.appendingPathComponent("screen.mov"))
+        try Data("x".utf8).write(to: dir.appendingPathComponent("voice/ok.wav"))
+        // フォルダの中の名前だが、外のファイルへのリンク
+        try FileManager.default.createSymbolicLink(at: dir.appendingPathComponent("camera.mov"), withDestinationURL: outside)
+
+        var manifest = ProjectManifest()
+        manifest.media.duration = 1
+        manifest.media.micFile = "../outside.mov"
+        manifest.media.cameraFile = "camera.mov"
+        manifest.media.eventsFile = "../../events.json"
+        manifest.voice.clips = [
+            VoiceClip(captionID: UUID(), file: "ok.wav", duration: 1, text: "a", signature: "s"),
+            VoiceClip(captionID: UUID(), file: "../../outside.mov", duration: 1, text: "b", signature: "s"),
+        ]
+        try ProjectStore.saveManifest(manifest, to: dir)
+        let loaded = try ProjectStore.load(dir)
+        XCTAssertNil(loaded.manifest.media.micFile)
+        XCTAssertNil(loaded.manifest.media.cameraFile)
+        XCTAssertEqual(loaded.manifest.media.eventsFile, "events.json")
+        XCTAssertEqual(loaded.manifest.voice.clips.map(\.file), ["ok.wav"])
+
+        // 画面の映像が外を指すプロジェクトは開かない
+        manifest.media.screenFile = "../outside.mov"
+        try ProjectStore.saveManifest(manifest, to: dir)
+        XCTAssertThrowsError(try ProjectStore.load(dir))
+
+        // VOICEVOX の接続先は、この Mac の中だけ
+        for ok in ["http://127.0.0.1:50021", "http://localhost:50021", "http://[::1]:50021"] {
+            XCTAssertNoThrow(try VoiceSynth.voicevoxBase(ok), ok)
+        }
+        for remote in ["http://example.com:50021", "http://127.0.0.1@example.com:50021", "http://192.168.1.5:50021", "https://127.0.0.1.example.com"] {
+            XCTAssertThrowsError(try VoiceSynth.voicevoxBase(remote), remote) { error in
+                guard case VoiceSynthError.voicevoxNotLocal = error else { return XCTFail("\(remote): \(error)") }
+            }
+        }
+        for broken in ["", "ftp://127.0.0.1", "127.0.0.1:50021"] {
+            XCTAssertThrowsError(try VoiceSynth.voicevoxBase(broken), broken)
+        }
     }
 
     func testKeyBadges(){

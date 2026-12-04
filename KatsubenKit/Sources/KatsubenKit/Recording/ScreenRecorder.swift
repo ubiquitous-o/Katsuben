@@ -102,7 +102,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
         await screen?.finishWriting()
         await mic?.finishWriting()
         guard let screen, let first = screen.firstPTS else {
-            throw NSError(domain: "Katsuben", code: 2, userInfo: [NSLocalizedDescriptionKey: "映像が 1 フレームも届かなかった"])
+            throw NSError(domain: "Katsuben", code: 2, userInfo: [NSLocalizedDescriptionKey: L("映像フレームを受信できませんでした。", "No video frames were received.")])
         }
         if let error = screen.error { throw error }
         return Result(

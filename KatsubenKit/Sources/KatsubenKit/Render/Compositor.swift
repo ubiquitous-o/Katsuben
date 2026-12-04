@@ -60,7 +60,7 @@ final class KatsubenCompositor: NSObject, AVVideoCompositing, @unchecked Sendabl
             guard let instruction = request.videoCompositionInstruction as? KatsubenInstruction,
                   let output = request.renderContext.newPixelBuffer()
             else {
-                request.finish(with: NSError(domain: "Katsuben", code: 10, userInfo: [NSLocalizedDescriptionKey: "合成の準備に失敗"]))
+                request.finish(with: NSError(domain: "Katsuben", code: 10, userInfo: [NSLocalizedDescriptionKey: L("合成の準備に失敗しました。", "Could not prepare compositing.")]))
                 return
             }
             let screen = request.sourceFrame(byTrackID: instruction.screenTrackID).map { CIImage(cvPixelBuffer: $0) }

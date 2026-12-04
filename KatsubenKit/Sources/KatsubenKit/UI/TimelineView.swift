@@ -10,13 +10,15 @@ struct TimelineView: View {
     /// 範囲選択のドラッグを始めた時刻
     @State private var selectionAnchor: Double?
     @State private var editDrag: (origin: TimeEdit, left: Bool)?
+    /// 映像トラック上のポインタの位置（レーザーツールの分割線に使う）
+    @State private var razorX: CGFloat?
 
     private enum DragMode { case move, left, right }
 
     private let rulerHeight: CGFloat = 20
     private let rowHeight: CGFloat = 26
     private let gap: CGFloat = 5
-    private let labelWidth: CGFloat = 46
+    private let labelWidth: CGFloat = 54
 
     private var clipY: CGFloat { rulerHeight + gap }
     private var zoomY: CGFloat { clipY + rowHeight + gap }
@@ -42,16 +44,16 @@ struct TimelineView: View {
                     .frame(width: 70)
                     .controlSize(.mini)
             }
-            .help("タイムラインの拡大")
+            .help(L("タイムラインの表示倍率", "Timeline zoom"))
         }
     }
 
     private var labels: some View {
         ZStack(alignment: .topLeading) {
-            label("映像", y: clipY)
-            label("ズーム", y: zoomY)
-            label("字幕", y: captionY)
-            label("入力", y: eventY - 6)
+            label(L("映像", "Video"), y: clipY)
+            label(L("ズーム", "Zoom"), y: zoomY)
+            label(L("字幕", "Captions"), y: captionY)
+            label(L("入力", "Input"), y: eventY - 6)
         }
         .frame(width: labelWidth, height: totalHeight, alignment: .topLeading)
     }
@@ -126,16 +128,22 @@ struct TimelineView: View {
         let start = model.manifest.trimStart
         let end = model.manifest.trimEnd
         return ZStack(alignment: .topLeading) {
-            // ドラッグで範囲を選ぶ。クリックだけなら、その位置へ移る
+            // 選択ツール：クリックでクリップを選ぶ。ドラッグで範囲を選ぶ。
+            // レーザーツール：クリックした位置で分割する
             RoundedRectangle(cornerRadius: 5)
                 .fill(Color.secondary.opacity(0.18))
                 .frame(width: width, height: rowHeight)
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("timeline")).onChanged { g in
+                    if razor {
+                        razorX = g.location.x
+                        return
+                    }
                     if selectionAnchor == nil {
                         guard abs(g.translation.width) >= 3 else { return }
                         selectionAnchor = time(g.startLocation.x, width)
                         model.selectedEditID = nil
+                        model.selectedZoomID = nil
                     }
                     guard let anchor = selectionAnchor else { return }
                     let now = time(g.location.x, width)
@@ -144,16 +152,24 @@ struct TimelineView: View {
                     model.selection = high > low ? low...high : nil
                     model.seek(to: min(max(now, start), end))
                 }.onEnded { g in
-                    if selectionAnchor == nil {
-                        model.selection = nil
-                        model.selectedEditID = nil
-                        model.seek(to: time(g.location.x, width))
+                    if razor {
+                        model.split(at: time(g.location.x, width))
+                    } else if selectionAnchor == nil {
+                        model.selectClip(at: time(g.location.x, width))
                     } else if let s = model.selection, s.upperBound - s.lowerBound < EditSettings.minimumLength {
                         model.selection = nil
                     }
                     selectionAnchor = nil
                 })
-                .help("ドラッグで範囲を選ぶ。選んだ範囲は、上の「カット」「早送り」で編集できる")
+                .onContinuousHover(coordinateSpace: .named("timeline")) { phase in
+                    switch phase {
+                    case .active(let point): razorX = point.x
+                    case .ended: razorX = nil
+                    }
+                }
+                .help(razor
+                    ? L("クリックした位置でクリップを分割します（V で選択ツールに戻ります）", "Click to split the clip at that point (press V for the Selection Tool)")
+                    : L("クリックでクリップを選択、ドラッグで範囲を選択します。Delete で削除します（C でレーザーツール）", "Click to select a clip, drag to select a range. Press Delete to remove it (press C for the Razor Tool)"))
             RoundedRectangle(cornerRadius: 5)
                 .fill(Color.accentColor.opacity(0.35))
                 .frame(width: max(2, x(end, width) - x(start, width)), height: rowHeight)
@@ -161,6 +177,11 @@ struct TimelineView: View {
                 .allowsHitTesting(false)
             ForEach(model.manifest.edits.ranges) { edit in
                 editBlock(edit, width: width)
+                    .allowsHitTesting(!razor)
+            }
+            ForEach(model.manifest.edits.visibleSplits(start: start, end: end), id: \.self) { split in
+                splitMarker(split, width: width)
+                    .allowsHitTesting(!razor)
             }
             if let s = model.selection {
                 RoundedRectangle(cornerRadius: 3)
@@ -171,9 +192,43 @@ struct TimelineView: View {
                     .allowsHitTesting(false)
             }
             trimHandle(isStart: true, width: width)
+                .allowsHitTesting(!razor)
             trimHandle(isStart: false, width: width)
+                .allowsHitTesting(!razor)
+            if razor, let razorX {
+                // レーザーツールの分割位置
+                Rectangle()
+                    .fill(Color.white)
+                    .frame(width: 1.5, height: rowHeight + 8)
+                    .overlay(alignment: .top) {
+                        Image(systemName: "scissors")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(.white)
+                            .fixedSize()
+                            .offset(y: -11)
+                    }
+                    .shadow(color: .black.opacity(0.6), radius: 1)
+                    .offset(x: razorX - 0.75, y: -4)
+                    .allowsHitTesting(false)
+            }
         }
         .offset(y: clipY)
+    }
+
+    private var razor: Bool { model.tool == .razor }
+
+    /// 分割位置。右クリックで分割を解除できる
+    private func splitMarker(_ split: Double, width: CGFloat) -> some View {
+        Rectangle()
+            .fill(Color(nsColor: .windowBackgroundColor))
+            .frame(width: 2, height: rowHeight)
+            .frame(width: 6, height: rowHeight)
+            .contentShape(Rectangle())
+            .offset(x: x(split, width) - 3)
+            .help(L("分割位置。右クリックで分割を解除できます", "Split point. Right-click to remove the split"))
+            .contextMenu {
+                Button(L("分割を解除", "Remove Split")) { model.removeSplit(split) }
+            }
     }
 
     /// カット・早送りの区間。クリックで選ぶ。左右の端をドラッグすると長さを変えられる
@@ -185,7 +240,7 @@ struct TimelineView: View {
             .fill(cut ? Color.black.opacity(selected ? 0.8 : 0.6) : Color.green.opacity(selected ? 0.9 : 0.6))
             .overlay(RoundedRectangle(cornerRadius: 3).stroke(selected ? Color.white : .clear, lineWidth: 1.5))
             .overlay(
-                Label(edit.label, systemImage: cut ? "scissors" : "forward.fill")
+                Label(edit.label, systemImage: cut ? "trash" : "forward.fill")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
@@ -196,9 +251,9 @@ struct TimelineView: View {
             .frame(width: w, height: rowHeight)
             .clipped()
             .offset(x: x(edit.start, width))
-            .help(cut ? "カットした区間（書き出しに入らない）。クリックで選んで、Delete で元に戻す" : "早送りの区間（音は消える）。クリックで選んで、Delete で元に戻す")
+            .help(cut ? L("削除した区間（書き出しに含まれません）。選択して「復元」で元に戻せます", "Deleted segment (not included in the export). Select it and click Restore to bring it back") : L("速度を変更した区間（無音になります）。選択して「復元」で元に戻せます", "Speed-changed segment (audio is muted). Select it and click Restore to bring it back"))
             .onTapGesture {
-                model.selectedEditID = edit.id
+                model.selectedEditID = model.selectedEditID == edit.id ? nil : edit.id
                 model.selectedZoomID = nil
                 model.selection = nil
             }
@@ -236,7 +291,7 @@ struct TimelineView: View {
             .frame(width: 7, height: rowHeight)
             .overlay(Rectangle().fill(.white.opacity(0.8)).frame(width: 1, height: 10))
             .offset(x: x(t, width) - (isStart ? 0 : 7))
-            .help(isStart ? "ここから書き出す" : "ここまで書き出す")
+            .help(isStart ? L("書き出し範囲の開始点", "Start of the export range") : L("書き出し範囲の終了点", "End of the export range"))
             .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named("timeline")).onChanged { g in
                 if trimDrag == nil { trimDrag = (model.manifest.trimStart, model.manifest.trimEnd) }
                 guard let origin = trimDrag else { return }
@@ -264,7 +319,7 @@ struct TimelineView: View {
                 .gesture(SpatialTapGesture(count: 2).onEnded { value in
                     model.addZoom(at: time(value.location.x, width))
                 })
-                .help("ダブルクリックでズームを追加")
+                .help(L("ダブルクリックでズームを追加", "Double-click to add a zoom"))
             ForEach(model.manifest.zoom.segments) { segment in
                 zoomBlock(segment, width: width)
             }
@@ -292,6 +347,7 @@ struct TimelineView: View {
             .onTapGesture {
                 model.selectedZoomID = segment.id
                 model.selectedEditID = nil
+                model.selection = nil
                 if model.currentTime < segment.start || model.currentTime > segment.end {
                     model.seek(to: (segment.start + segment.end) / 2)
                 }

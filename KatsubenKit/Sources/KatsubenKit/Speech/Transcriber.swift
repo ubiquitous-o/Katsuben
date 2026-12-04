@@ -4,13 +4,16 @@ import WhisperKit
 
 public struct TranscribeModel: Identifiable, Hashable, Sendable {
     public var id: String
-    public var label: String
+    var ja: String
+    var en: String
+
+    public var label: String { L(ja, en) }
 
     public static let all: [TranscribeModel] = [
-        TranscribeModel(id: "base", label: "軽い（base・約 150MB）"),
-        TranscribeModel(id: "small", label: "標準（small・約 500MB）"),
-        TranscribeModel(id: "large-v3-v20240930_626MB", label: "高精度（large-v3 圧縮版・約 630MB）"),
-        TranscribeModel(id: "large-v3-v20240930_turbo", label: "最高精度（large-v3 turbo・約 1.6GB）"),
+        TranscribeModel(id: "base", ja: "軽量（base・約 150 MB）", en: "Light (base, about 150 MB)"),
+        TranscribeModel(id: "small", ja: "標準（small・約 500 MB）", en: "Standard (small, about 500 MB)"),
+        TranscribeModel(id: "large-v3-v20240930_626MB", ja: "高精度（large-v3 圧縮版・約 630 MB）", en: "High Accuracy (large-v3 compressed, about 630 MB)"),
+        TranscribeModel(id: "large-v3-v20240930_turbo", ja: "最高精度（large-v3 turbo・約 1.6 GB）", en: "Best Accuracy (large-v3 turbo, about 1.6 GB)"),
     ]
 }
 
@@ -22,10 +25,10 @@ public enum TranscribePhase: Sendable {
 
     public var label: String {
         switch self {
-        case .preparingAudio: "音声を準備中"
-        case .downloadingModel(let p): "モデルをダウンロード中 \(Int(p * 100))%"
-        case .loadingModel: "モデルを読み込み中（初回は数分かかる）"
-        case .transcribing(let p): "文字起こし中 \(Int(p * 100))%"
+        case .preparingAudio: L("音声を準備中…", "Preparing audio…")
+        case .downloadingModel(let p): L("モデルをダウンロード中… \(Int(p * 100))%", "Downloading model… \(Int(p * 100))%")
+        case .loadingModel: L("モデルを読み込み中…（初回は数分かかります）", "Loading model… (the first run takes a few minutes)")
+        case .transcribing(let p): L("文字起こし中… \(Int(p * 100))%", "Transcribing… \(Int(p * 100))%")
         }
     }
 }
@@ -46,7 +49,7 @@ public enum AudioLoader {
     public static func loadMono(url: URL, sampleRate: Double) async throws -> [Float] {
         let asset = AVURLAsset(url: url)
         guard let track = try await asset.loadTracks(withMediaType: .audio).first else {
-            throw NSError(domain: "Katsuben", code: 40, userInfo: [NSLocalizedDescriptionKey: "音声トラックが無い"])
+            throw NSError(domain: "Katsuben", code: 40, userInfo: [NSLocalizedDescriptionKey: L("音声トラックがありません。", "No audio track was found.")])
         }
         let reader = try AVAssetReader(asset: asset)
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
@@ -61,7 +64,7 @@ public enum AudioLoader {
         output.alwaysCopiesSampleData = false
         reader.add(output)
         guard reader.startReading() else {
-            throw reader.error ?? NSError(domain: "Katsuben", code: 41, userInfo: [NSLocalizedDescriptionKey: "音声を読めない"])
+            throw reader.error ?? NSError(domain: "Katsuben", code: 41, userInfo: [NSLocalizedDescriptionKey: L("音声を読み込めませんでした。", "Could not read the audio.")])
         }
         var samples: [Float] = []
         while let buffer = output.copyNextSampleBuffer() {

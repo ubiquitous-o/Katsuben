@@ -1,0 +1,3 @@
+/* システムの許可ダイアログに表示される説明 */
+"NSCameraUsageDescription" = "カメラ映像を収録するために使用します。";
+"NSMicrophoneUsageDescription" = "音声を収録するために使用します。";

@@ -20,6 +20,22 @@ public struct Project: Sendable {
     public var micURL: URL? { manifest.media.micFile.map { url.appendingPathComponent($0) } }
     public var cameraURL: URL? { manifest.media.cameraFile.map { url.appendingPathComponent($0) } }
     public var voiceDirectory: URL { url.appendingPathComponent("voice", isDirectory: true) }
+
+    /// フォルダ直下のファイル名として安全か（区切りや「..」を含まない、1 つの名前）
+    public static func isSafeFileName(_ name: String) -> Bool {
+        guard !name.isEmpty, name != ".", name != "..", !name.contains("/"), !name.contains("\\"), !name.contains("\0") else { return false }
+        return name == (name as NSString).lastPathComponent
+    }
+
+    /// name が directory の中のファイルを指しているか。
+    /// プロジェクトは人から受け取ることがある。「../」やシンボリックリンクで、
+    /// フォルダの外のファイルを読ませるものは受け付けない
+    public static func isContained(_ name: String, in directory: URL) -> Bool {
+        guard isSafeFileName(name) else { return false }
+        let root = directory.resolvingSymlinksInPath().standardizedFileURL.path
+        let target = directory.appendingPathComponent(name).resolvingSymlinksInPath().standardizedFileURL.path
+        return target.hasPrefix(root.hasSuffix("/") ? root : root + "/")
+    }
 }
 
 public enum ProjectStoreError: LocalizedError {
@@ -27,7 +43,7 @@ public enum ProjectStoreError: LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .notAProject(let url): "プロジェクトとして開けない: \(url.lastPathComponent)"
+        case .notAProject(let url): L("プロジェクトとして開けません: \(url.lastPathComponent)", "Not a valid project: \(url.lastPathComponent)")
         }
     }
 }
@@ -72,7 +88,7 @@ public enum ProjectStore {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyy-MM-dd HH.mm.ss"
-        return "録画 \(f.string(from: date))"
+        return L("録画 \(f.string(from: date))", "Recording \(f.string(from: date))")
     }
 
     public static func load(_ url: URL) throws -> Project {
@@ -80,7 +96,16 @@ public enum ProjectStore {
         guard FileManager.default.fileExists(atPath: manifestURL.path) else {
             throw ProjectStoreError.notAProject(url)
         }
-        let manifest = try decoder().decode(ProjectManifest.self, from: Data(contentsOf: manifestURL))
+        var manifest = try decoder().decode(ProjectManifest.self, from: Data(contentsOf: manifestURL))
+        // ファイル名はプロジェクトのフォルダの中だけを指せる。外を指すものは使わない
+        guard Project.isContained(manifest.media.screenFile, in: url) else {
+            throw ProjectStoreError.notAProject(url)
+        }
+        if let name = manifest.media.micFile, !Project.isContained(name, in: url) { manifest.media.micFile = nil }
+        if let name = manifest.media.cameraFile, !Project.isContained(name, in: url) { manifest.media.cameraFile = nil }
+        if !Project.isContained(manifest.media.eventsFile, in: url) { manifest.media.eventsFile = MediaInfo().eventsFile }
+        let voiceDirectory = url.appendingPathComponent("voice", isDirectory: true)
+        manifest.voice.clips.removeAll { !Project.isContained($0.file, in: voiceDirectory) }
         let eventsURL = url.appendingPathComponent(manifest.media.eventsFile)
         let events = (try? decoder().decode(RecordedEvents.self, from: Data(contentsOf: eventsURL))) ?? RecordedEvents()
         return Project(url: url, manifest: manifest, events: events)

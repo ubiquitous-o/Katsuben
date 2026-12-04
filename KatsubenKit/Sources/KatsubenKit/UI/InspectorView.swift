@@ -3,21 +3,32 @@ import SwiftUI
 /// 右側の設定パネル
 struct InspectorView: View {
     @ObservedObject var model: EditorModel
-    @State private var tab: Tab = .look
+    @State private var tab: Tab
 
-    enum Tab: String, CaseIterable {
-        case look = "背景"
-        case zoom = "ズーム"
-        case input = "入力"
-        case camera = "ワイプ"
-        case captions = "字幕"
-        case voice = "音声"
+    init(model: EditorModel, tab: Tab = .look) {
+        self.model = model
+        _tab = State(initialValue: tab)
+    }
+
+    enum Tab: CaseIterable {
+        case look, zoom, input, camera, captions, voice
+
+        var label: String {
+            switch self {
+            case .look: L("背景", "Canvas")
+            case .zoom: L("ズーム", "Zoom")
+            case .input: L("入力", "Input")
+            case .camera: L("カメラ", "Camera")
+            case .captions: L("字幕", "Captions")
+            case .voice: L("音声", "Audio")
+            }
+        }
     }
 
     var body: some View {
         VStack(spacing: 0) {
             Picker("", selection: $tab) {
-                ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                ForEach(Tab.allCases, id: \.self) { Text($0.label).tag($0) }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -56,16 +67,16 @@ struct InspectorView: View {
 
     private var lookTab: some View {
         Form {
-            Section("キャンバス") {
-                Picker("縦横比", selection: $model.manifest.canvas.aspect) {
+            Section(L("キャンバス", "Canvas")) {
+                Picker(L("アスペクト比", "Aspect Ratio"), selection: $model.manifest.canvas.aspect) {
                     ForEach(CanvasAspect.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
-                SliderRow(title: "余白", value: $model.manifest.canvas.padding, range: 0...0.2, format: percent)
-                SliderRow(title: "角の丸み", value: $model.manifest.canvas.cornerRadius, range: 0...0.08, format: percent)
-                SliderRow(title: "影", value: $model.manifest.canvas.shadow, range: 0...1, format: percent)
+                SliderRow(title: L("余白", "Padding"), value: $model.manifest.canvas.padding, range: 0...0.2, format: percent)
+                SliderRow(title: L("角丸", "Corner Radius"), value: $model.manifest.canvas.cornerRadius, range: 0...0.08, format: percent)
+                SliderRow(title: L("シャドウ", "Shadow"), value: $model.manifest.canvas.shadow, range: 0...1, format: percent)
             }
-            Section("背景") {
-                Picker("種類", selection: $model.manifest.canvas.background) {
+            Section(L("背景", "Background")) {
+                Picker(L("種類", "Type"), selection: $model.manifest.canvas.background) {
                     ForEach(BackgroundKind.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
                 .pickerStyle(.segmented)
@@ -83,9 +94,9 @@ struct InspectorView: View {
                         .buttonStyle(.plain)
                     }
                 }
-                ColorPicker(model.manifest.canvas.background == .gradient ? "色（左上）" : "色", selection: $model.manifest.canvas.colorA.color, supportsOpacity: false)
+                ColorPicker(model.manifest.canvas.background == .gradient ? L("開始色", "Start Color") : L("色", "Color"), selection: $model.manifest.canvas.colorA.color, supportsOpacity: false)
                 if model.manifest.canvas.background == .gradient {
-                    ColorPicker("色（右下）", selection: $model.manifest.canvas.colorB.color, supportsOpacity: false)
+                    ColorPicker(L("終了色", "End Color"), selection: $model.manifest.canvas.colorB.color, supportsOpacity: false)
                 }
             }
         }
@@ -96,43 +107,43 @@ struct InspectorView: View {
     private var zoomTab: some View {
         Form {
             if let index = model.selectedZoomIndex {
-                Section("選択中のズーム") {
-                    SliderRow(title: "倍率", value: $model.manifest.zoom.segments[index].scale, range: 1.1...5) { String(format: "×%.1f", $0) }
-                    SliderRow(title: "中心（横）", value: $model.manifest.zoom.segments[index].centerX, range: 0...1, format: percent)
-                    SliderRow(title: "中心（縦）", value: $model.manifest.zoom.segments[index].centerY, range: 0...1, format: percent)
-                    LabeledContent("区間") {
+                Section(L("選択中のズーム", "Selected Zoom")) {
+                    SliderRow(title: L("倍率", "Scale"), value: $model.manifest.zoom.segments[index].scale, range: 1.1...5) { String(format: "×%.1f", $0) }
+                    SliderRow(title: L("中心 X", "Center X"), value: $model.manifest.zoom.segments[index].centerX, range: 0...1, format: percent)
+                    SliderRow(title: L("中心 Y", "Center Y"), value: $model.manifest.zoom.segments[index].centerY, range: 0...1, format: percent)
+                    LabeledContent(L("範囲", "Range")) {
                         Text("\(timecode(model.manifest.zoom.segments[index].start)) – \(timecode(model.manifest.zoom.segments[index].end))")
                             .monospacedDigit()
                     }
-                    Text("プレビュー上をクリックすると、そこが中心になる。区間はタイムラインでドラッグ")
+                    Text(L("プレビューをクリックして中心を指定します。範囲はタイムラインでドラッグして変更します。", "Click the preview to set the center. Drag in the timeline to change the range."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    Button("このズームを削除", role: .destructive) { model.deleteSelectedZoom() }
+                    Button(L("ズームを削除", "Delete Zoom"), role: .destructive) { model.deleteSelectedZoom() }
                 }
             } else {
                 Section {
-                    Text("タイムラインのズームを選ぶと、倍率と中心を変えられる。ズームの行をダブルクリックすると追加できる")
+                    Text(L("タイムラインでズームを選択すると、倍率と中心を変更できます。ズームトラックをダブルクリックすると追加できます。", "Select a zoom in the timeline to change its scale and center. Double-click the zoom track to add one."))
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
             }
-            Section("動き") {
-                SliderRow(title: "出入りの時間", value: $model.manifest.zoom.transition, range: 0.15...1.5) { String(format: "%.2f秒", $0) }
+            Section(L("トランジション", "Transition")) {
+                SliderRow(title: L("所要時間", "Duration"), value: $model.manifest.zoom.transition, range: 0.15...1.5) { String(format: L("%.2f 秒", "%.2f s"), $0) }
             }
-            Section("自動ズーム") {
-                Text("カーソルが同じ場所にとどまった区間を見つけて、そこへズームする")
+            Section(L("自動ズーム", "Auto Zoom")) {
+                Text(L("カーソルが一定時間とどまった位置を検出し、ズームを追加します。", "Detects where the cursor stays for a while and adds a zoom there."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                SliderRow(title: "とどまる時間", value: $model.manifest.zoom.auto.dwell, range: 0.5...5) { String(format: "%.1f秒", $0) }
-                SliderRow(title: "範囲の広さ", value: $model.manifest.zoom.auto.radius, range: 0.02...0.2, format: percent)
-                SliderRow(title: "倍率", value: $model.manifest.zoom.auto.scale, range: 1.2...4) { String(format: "×%.1f", $0) }
+                SliderRow(title: L("静止時間", "Dwell Time"), value: $model.manifest.zoom.auto.dwell, range: 0.5...5) { String(format: L("%.1f 秒", "%.1f s"), $0) }
+                SliderRow(title: L("検出範囲", "Detection Radius"), value: $model.manifest.zoom.auto.radius, range: 0.02...0.2, format: percent)
+                SliderRow(title: L("倍率", "Scale"), value: $model.manifest.zoom.auto.scale, range: 1.2...4) { String(format: "×%.1f", $0) }
                 HStack {
-                    Button("自動ズームを作り直す") { model.regenerateAutoZoom() }
+                    Button(L("自動ズームを再生成", "Regenerate Auto Zoom")) { model.regenerateAutoZoom() }
                     Spacer()
-                    Button("すべて消す", role: .destructive) { model.clearZoom() }
+                    Button(L("すべて削除", "Delete All"), role: .destructive) { model.clearZoom() }
                 }
                 if model.events.mouse.isEmpty {
-                    Text("この録画にはマウスの記録が無い")
+                    Text(L("この録画にはマウスの記録がありません。", "This recording has no mouse data."))
                         .font(.caption)
                         .foregroundStyle(.orange)
                 }
@@ -144,36 +155,36 @@ struct InspectorView: View {
 
     private var inputTab: some View {
         Form {
-            Section("クリック") {
-                Toggle("クリックを波紋で見せる", isOn: $model.manifest.cursor.showClicks)
+            Section(L("クリック", "Clicks")) {
+                Toggle(L("クリックエフェクトを表示", "Show Click Effect"), isOn: $model.manifest.cursor.showClicks)
                 if model.manifest.cursor.showClicks {
-                    ColorPicker("色", selection: $model.manifest.cursor.clickColor.color, supportsOpacity: false)
-                    SliderRow(title: "大きさ", value: $model.manifest.cursor.clickSize, range: 0.015...0.12, format: percent)
+                    ColorPicker(L("色", "Color"), selection: $model.manifest.cursor.clickColor.color, supportsOpacity: false)
+                    SliderRow(title: L("サイズ", "Size"), value: $model.manifest.cursor.clickSize, range: 0.015...0.12, format: percent)
                 }
-                LabeledContent("記録されたクリック", value: "\(model.events.clicks.count) 回")
+                LabeledContent(L("クリックの記録数", "Recorded Clicks"), value: "\(model.events.clicks.count)")
             }
-            Section("カーソル") {
-                Toggle("カーソルの位置を光らせる", isOn: $model.manifest.cursor.highlight)
+            Section(L("カーソル", "Cursor")) {
+                Toggle(L("カーソルをハイライト", "Highlight Cursor"), isOn: $model.manifest.cursor.highlight)
                 if model.manifest.cursor.highlight {
-                    ColorPicker("色", selection: $model.manifest.cursor.highlightColor.color, supportsOpacity: true)
-                    SliderRow(title: "大きさ", value: $model.manifest.cursor.highlightSize, range: 0.01...0.1, format: percent)
+                    ColorPicker(L("色", "Color"), selection: $model.manifest.cursor.highlightColor.color, supportsOpacity: true)
+                    SliderRow(title: L("サイズ", "Size"), value: $model.manifest.cursor.highlightSize, range: 0.01...0.1, format: percent)
                 }
             }
-            Section("キー入力") {
-                Toggle("押したキーを表示する", isOn: $model.manifest.keys.enabled)
+            Section(L("キー入力", "Keystrokes")) {
+                Toggle(L("キー入力を表示", "Show Keystrokes"), isOn: $model.manifest.keys.enabled)
                 if model.manifest.keys.enabled {
-                    Picker("表示するキー", selection: $model.manifest.keys.mode) {
+                    Picker(L("表示対象", "Keys to Show"), selection: $model.manifest.keys.mode) {
                         ForEach(KeyDisplayMode.allCases, id: \.self) { Text($0.label).tag($0) }
                     }
-                    Picker("位置", selection: $model.manifest.keys.anchor) {
+                    Picker(L("位置", "Position"), selection: $model.manifest.keys.anchor) {
                         ForEach(OverlayAnchor.allCases, id: \.self) { Text($0.label).tag($0) }
                     }
-                    SliderRow(title: "大きさ", value: $model.manifest.keys.size, range: 0.02...0.08, format: percent)
-                    SliderRow(title: "表示時間", value: $model.manifest.keys.hold, range: 0.5...4) { String(format: "%.1f秒", $0) }
+                    SliderRow(title: L("サイズ", "Size"), value: $model.manifest.keys.size, range: 0.02...0.08, format: percent)
+                    SliderRow(title: L("表示時間", "Display Time"), value: $model.manifest.keys.hold, range: 0.5...4) { String(format: L("%.1f 秒", "%.1f s"), $0) }
                 }
-                LabeledContent("記録されたキー", value: "\(model.events.keys.count) 回")
+                LabeledContent(L("キー入力の記録数", "Recorded Keystrokes"), value: "\(model.events.keys.count)")
                 if model.events.keys.isEmpty {
-                    Text("キーが記録されていない。録画時に「キー入力」を記録する設定と、入力監視の許可が必要")
+                    Text(L("キー入力が記録されていません。録画時の「キー入力」の設定と、入力監視の許可を確認してください。", "No keystrokes were recorded. Check the Keystrokes setting on the recording screen and the Input Monitoring permission."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -186,38 +197,48 @@ struct InspectorView: View {
     private var cameraTab: some View {
         Form {
             if model.hasCamera {
-                Section("カメラのワイプ") {
-                    Toggle("顔を表示する", isOn: $model.manifest.camera.enabled)
+                Section(L("カメラ映像", "Camera Overlay")) {
+                    Toggle(L("カメラ映像を表示", "Show Camera"), isOn: $model.manifest.camera.enabled)
                     if model.manifest.camera.enabled {
-                        Picker("形", selection: $model.manifest.camera.shape) {
+                        Picker(L("形状", "Shape"), selection: $model.manifest.camera.shape) {
                             ForEach(WipeShape.allCases, id: \.self) { Text($0.label).tag($0) }
                         }
                         .pickerStyle(.segmented)
                         let cutout = model.manifest.camera.shape == .cutout
                         if cutout {
-                            Text("人物の形に切り抜いて、背景を消す。下の位置では画面の下端に付く")
+                            Text(L("人物を切り抜き、背景を除去します。位置と高さは人物の検出範囲を基準にします。下側の位置では画面の下端に揃います。", "Cuts out the person and removes the background. Position and height are based on the detected person area. Bottom positions align to the bottom edge of the frame."))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
+                            if model.isMeasuringPerson {
+                                HStack(spacing: 6) {
+                                    ProgressView().controlSize(.small)
+                                    Text(L("人物範囲を検出中…", "Detecting person area…")).font(.caption).foregroundStyle(.secondary)
+                                }
+                            } else {
+                                Button(L("人物範囲を再検出", "Redetect Person Area")) { model.measurePersonBox(force: true) }
+                                    .controlSize(.small)
+                                    .help(L("録画全体から人物の範囲を検出し、切り抜きの位置とサイズの基準にします", "Detects the person area across the recording and uses it as the basis for cutout position and size"))
+                            }
                         }
-                        Picker("位置", selection: $model.manifest.camera.anchor) {
+                        Picker(L("位置", "Position"), selection: $model.manifest.camera.anchor) {
                             ForEach(OverlayAnchor.allCases, id: \.self) { Text($0.label).tag($0) }
                         }
-                        SliderRow(title: cutout ? "高さ" : "大きさ", value: $model.manifest.camera.size, range: 0.1...(cutout ? 0.9 : 0.6), format: percent)
-                        SliderRow(title: "端からの距離", value: $model.manifest.camera.margin, range: 0...0.15, format: percent)
-                        Toggle("左右を反転（鏡）", isOn: $model.manifest.camera.mirrored)
-                        SliderRow(title: cutout ? "ふちどり" : "枠線", value: $model.manifest.camera.border, range: 0...0.02) { String(format: "%.1f%%", $0 * 100) }
-                        ColorPicker(cutout ? "ふちどりの色" : "枠線の色", selection: $model.manifest.camera.borderColor.color, supportsOpacity: false)
+                        SliderRow(title: cutout ? L("高さ", "Height") : L("サイズ", "Size"), value: $model.manifest.camera.size, range: 0.1...(cutout ? 0.9 : 0.6), format: percent)
+                        SliderRow(title: L("マージン", "Margin"), value: $model.manifest.camera.margin, range: (cutout ? -0.15 : 0)...0.15, format: percent)
+                        Toggle(L("左右反転", "Mirror"), isOn: $model.manifest.camera.mirrored)
+                        SliderRow(title: cutout ? L("縁取り", "Outline") : L("枠線", "Border"), value: $model.manifest.camera.border, range: 0...0.02) { String(format: "%.1f%%", $0 * 100) }
+                        ColorPicker(cutout ? L("縁取りの色", "Outline Color") : L("枠線の色", "Border Color"), selection: $model.manifest.camera.borderColor.color, supportsOpacity: false)
                     }
                 }
             } else {
                 Section {
-                    Text("この録画にはカメラの映像が無い。録画前の画面でカメラを選ぶと、顔のワイプを入れられる")
+                    Text(L("この録画にはカメラ映像がありません。録画画面でカメラを選択すると、カメラ映像を追加できます。", "This recording has no camera video. Select a camera on the recording screen to add a camera overlay."))
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
             }
-            Section("アバター") {
-                Text("顔の動きに合わせて動くアバターは、これから作る。カメラ映像は録画ごとに残してあるので、後からアバターに差し替えられる")
+            Section(L("アバター", "Avatar")) {
+                Text(L("アバター表示は今後のバージョンで対応予定です。カメラ映像は録画ごとに保存されるため、後から差し替えできます。", "Avatar support is planned for a future version. Camera video is saved with each recording, so it can be replaced later."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -228,36 +249,36 @@ struct InspectorView: View {
 
     private var captionsTab: some View {
         Form {
-            Section("文字起こし") {
-                Picker("モデル", selection: $model.manifest.captions.model) {
+            Section(L("文字起こし", "Transcription")) {
+                Picker(L("モデル", "Model"), selection: $model.manifest.captions.model) {
                     ForEach(TranscribeModel.all) { Text($0.label).tag($0.id) }
                 }
-                Picker("言語", selection: $model.manifest.captions.language) {
-                    Text("日本語").tag("ja")
-                    Text("英語").tag("en")
-                    Text("自動判定").tag("auto")
+                Picker(L("言語", "Language"), selection: $model.manifest.captions.language) {
+                    Text(L("日本語", "Japanese")).tag("ja")
+                    Text(L("英語", "English")).tag("en")
+                    Text(L("自動検出", "Auto Detect")).tag("auto")
                 }
                 HStack {
-                    Button(model.manifest.captions.segments.isEmpty ? "文字起こしする" : "文字起こしをやり直す") {
+                    Button(model.manifest.captions.segments.isEmpty ? L("文字起こしを実行", "Transcribe") : L("文字起こしを再実行", "Transcribe Again")) {
                         model.transcribe()
                     }
                     .disabled(model.busy != nil)
                     Spacer()
-                    Button("SRT を保存…") { model.exportSRT() }
+                    Button(L("SRT を書き出し…", "Export SRT…")) { model.exportSRT() }
                         .disabled(model.manifest.captions.segments.isEmpty)
                 }
-                Text("Mac の中だけで処理する。初回はモデルのダウンロードと準備に時間がかかる")
+                Text(L("処理はこの Mac 上で完結します。初回はモデルのダウンロードと準備に時間がかかります。", "Processing runs entirely on this Mac. The first run takes time to download and prepare the model."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            Section("見た目") {
-                Toggle("字幕を映像に入れる", isOn: $model.manifest.captions.enabled)
-                SliderRow(title: "文字の大きさ", value: $model.manifest.captions.size, range: 0.02...0.09, format: percent)
-                SliderRow(title: "下からの位置", value: $model.manifest.captions.bottomMargin, range: 0.01...0.4, format: percent)
-                ColorPicker("文字の色", selection: $model.manifest.captions.textColor.color, supportsOpacity: false)
-                ColorPicker("背景", selection: $model.manifest.captions.backgroundColor.color, supportsOpacity: true)
+            Section(L("外観", "Appearance")) {
+                Toggle(L("字幕を映像に表示", "Show Captions in Video"), isOn: $model.manifest.captions.enabled)
+                SliderRow(title: L("文字サイズ", "Text Size"), value: $model.manifest.captions.size, range: 0.02...0.09, format: percent)
+                SliderRow(title: L("下端からの位置", "Bottom Offset"), value: $model.manifest.captions.bottomMargin, range: 0.01...0.4, format: percent)
+                ColorPicker(L("文字色", "Text Color"), selection: $model.manifest.captions.textColor.color, supportsOpacity: false)
+                ColorPicker(L("背景色", "Background Color"), selection: $model.manifest.captions.backgroundColor.color, supportsOpacity: true)
             }
-            Section("字幕（\(model.manifest.captions.segments.count)）") {
+            Section(L("字幕（\(model.manifest.captions.segments.count)）", "Captions (\(model.manifest.captions.segments.count))")) {
                 ForEach($model.manifest.captions.segments) { $caption in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Button(timecode(caption.start)) {
@@ -276,7 +297,7 @@ struct InspectorView: View {
                             Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
                         }
                         .buttonStyle(.plain)
-                        .help("この字幕を消す")
+                        .help(L("字幕を削除", "Delete Caption"))
                     }
                 }
             }
@@ -287,36 +308,36 @@ struct InspectorView: View {
 
     private var voiceTab: some View {
         Form {
-            Section("音量") {
+            Section(L("音量", "Volume")) {
                 if model.hasMic {
-                    SliderRow(title: "マイク", value: $model.manifest.audio.micVolume, range: 0...2, format: percent)
+                    SliderRow(title: L("マイク", "Microphone"), value: $model.manifest.audio.micVolume, range: 0...2, format: percent)
                 }
                 if model.manifest.media.hasSystemAudio {
-                    SliderRow(title: "Mac の音", value: $model.manifest.audio.systemVolume, range: 0...2, format: percent)
+                    SliderRow(title: L("システム音声", "System Audio"), value: $model.manifest.audio.systemVolume, range: 0...2, format: percent)
                 }
                 if !model.hasMic, !model.manifest.media.hasSystemAudio {
-                    Text("この録画には音声が無い").foregroundStyle(.secondary)
+                    Text(L("この録画には音声がありません。", "This recording has no audio.")).foregroundStyle(.secondary)
                 }
             }
-            Section("しゃべる声") {
-                Picker("声", selection: $model.manifest.voice.mode) {
+            Section(L("ナレーション", "Narration")) {
+                Picker(L("音声ソース", "Voice Source"), selection: $model.manifest.voice.mode) {
                     ForEach(VoiceMode.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
                 .pickerStyle(.segmented)
-                Text("キャラクターの声は、字幕の文面を読み上げて作り、自分の声と入れ替える")
+                Text(L("キャラクター音声は字幕のテキストから合成し、収録音声と置き換えます。", "Character voice is synthesized from the caption text and replaces the recorded audio."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            Section("キャラクターの声") {
-                Picker("エンジン", selection: $model.manifest.voice.engine) {
+            Section(L("キャラクター音声", "Character Voice")) {
+                Picker(L("エンジン", "Engine"), selection: $model.manifest.voice.engine) {
                     ForEach(VoiceEngineKind.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
                 switch model.manifest.voice.engine {
                 case .voicevox:
                     if model.voicevoxSpeakers.isEmpty {
-                        LabeledContent("キャラクター", value: model.manifest.voice.voicevoxSpeakerName)
+                        LabeledContent(L("キャラクター", "Character"), value: model.manifest.voice.voicevoxSpeakerName)
                     } else {
-                        Picker("キャラクター", selection: Binding(
+                        Picker(L("キャラクター", "Character"), selection: Binding(
                             get: { String(model.manifest.voice.voicevoxSpeaker) },
                             set: { id in
                                 model.manifest.voice.voicevoxSpeaker = Int(id) ?? 3
@@ -326,40 +347,40 @@ struct InspectorView: View {
                             ForEach(model.voicevoxSpeakers) { Text($0.name).tag($0.id) }
                         }
                     }
-                    Button("VOICEVOX からキャラクター一覧を取得") { model.loadVoicevoxSpeakers() }
-                    Text("VOICEVOX アプリを別に入れて、起動しておくと使える（無料・Mac 内で動く）")
+                    Button(L("VOICEVOX からキャラクター一覧を取得", "Load Characters from VOICEVOX")) { model.loadVoicevoxSpeakers() }
+                    Text(L("VOICEVOX アプリを別途インストールし、起動しておく必要があります（無料・この Mac 上で動作）。", "Requires the VOICEVOX app to be installed separately and running (free, runs on this Mac)."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    SliderRow(title: "話す速さ", value: $model.manifest.voice.speed, range: 0.6...1.8) { String(format: "×%.2f", $0) }
+                    SliderRow(title: L("話速", "Speaking Rate"), value: $model.manifest.voice.speed, range: 0.6...1.8) { String(format: "×%.2f", $0) }
                 case .qwen:
-                    Picker("声", selection: $model.manifest.voice.qwenSpeaker) {
+                    Picker(L("話者", "Speaker"), selection: $model.manifest.voice.qwenSpeaker) {
                         ForEach(VoiceSynth.qwenSpeakers()) { Text($0.name).tag($0.id) }
                     }
-                    Text("Mac の中で動く AI 音声。初回にモデル（約 1GB）をダウンロードする。作成には少し時間がかかる")
+                    Text(L("この Mac 上で動作する AI 音声です。初回にモデル（約 1 GB）をダウンロードします。生成には時間がかかります。", "AI voice that runs on this Mac. The model (about 1 GB) is downloaded on first use. Generation takes some time."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                SliderRow(title: "音量", value: $model.manifest.voice.volume, range: 0...2, format: percent)
+                SliderRow(title: L("音量", "Volume"), value: $model.manifest.voice.volume, range: 0...2, format: percent)
                 HStack {
-                    Button(model.manifest.voice.clips.isEmpty ? "声を作る" : "声を作り直す") { model.generateVoices() }
+                    Button(model.manifest.voice.clips.isEmpty ? L("音声を生成", "Generate Voice") : L("音声を再生成", "Regenerate Voice")) { model.generateVoices() }
                         .disabled(model.busy != nil || model.manifest.captions.segments.isEmpty)
                     Spacer()
                     if model.manifest.captions.segments.isEmpty {
-                        Text("先に字幕が必要").font(.caption).foregroundStyle(.secondary)
+                        Text(L("字幕が必要です", "Captions required")).font(.caption).foregroundStyle(.secondary)
                     } else if !model.manifest.voice.clips.isEmpty, model.staleVoiceCount > 0 {
-                        Text("未反映 \(model.staleVoiceCount) 件").font(.caption).foregroundStyle(.orange)
+                        Text(L("未反映 \(model.staleVoiceCount) 件", "\(model.staleVoiceCount) out of date")).font(.caption).foregroundStyle(.orange)
                     } else if !model.manifest.voice.clips.isEmpty {
-                        Text("作成済み \(model.manifest.voice.clips.count) 件").font(.caption).foregroundStyle(.secondary)
+                        Text(L("生成済み \(model.manifest.voice.clips.count) 件", "\(model.manifest.voice.clips.count) generated")).font(.caption).foregroundStyle(.secondary)
                     }
                 }
             }
-            Section("この声の利用条件") {
+            Section(L("利用条件", "Terms of Use")) {
                 VoiceTermsBox(terms: model.manifest.voice.terms)
                 if model.manifest.voice.engine == .voicevox {
-                    Button("このキャラクターの利用規約を見る") { model.showVoicevoxPolicy() }
+                    Button(L("キャラクターの利用規約を表示", "Show Character Terms of Use")) { model.showVoicevoxPolicy() }
                 }
             }
-            Section("動画の中のクレジット") {
+            Section(L("クレジット表示", "Credit")) {
                 CreditControls(model: model)
             }
         }

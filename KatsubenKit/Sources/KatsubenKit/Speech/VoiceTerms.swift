@@ -66,19 +66,19 @@ public extension VoiceSettings {
             return VoiceTerms(
                 level: .creditRequired,
                 credit: character.isEmpty ? nil : VoicevoxCredit.credit(forCharacter: character),
-                summary: "VOICEVOX の声を使った動画には、VOICEVOX とキャラクター名がわかるクレジット表記が必要。表記の形や禁止事項はキャラクターごとに違う（企業での利用に事前確認が要るもの、個人の非商用に限るものもある）。公開する前に、このキャラクターの利用規約を確認して",
+                summary: L("VOICEVOX の音声を使用した動画には、VOICEVOX とキャラクター名を示すクレジット表記が必要です。表記形式と禁止事項はキャラクターごとに異なります（法人利用に事前確認が必要なもの、個人の非商用利用に限定されるものがあります）。公開前に、キャラクターの利用規約を確認してください。", "Videos that use a VOICEVOX voice must credit VOICEVOX and the character. The credit format and restrictions differ by character (some require prior approval for corporate use, and some are limited to personal non-commercial use). Review the character's terms of use before publishing."),
                 links: [
-                    .init(title: "VOICEVOX 利用規約", url: URL(string: "https://voicevox.hiroshiba.jp/term/")!),
-                    .init(title: "VOICEVOX キャラクター一覧", url: URL(string: "https://voicevox.hiroshiba.jp/")!),
+                    .init(title: L("VOICEVOX 利用規約", "VOICEVOX Terms of Use"), url: URL(string: "https://voicevox.hiroshiba.jp/term/")!),
+                    .init(title: L("VOICEVOX キャラクター一覧", "VOICEVOX Characters"), url: URL(string: "https://voicevox.hiroshiba.jp/")!),
                 ]
             )
         case .qwen:
             return VoiceTerms(
                 level: .info,
                 credit: nil,
-                summary: "Qwen3-TTS（Apache License 2.0）で作る声。クレジット表記の義務は見当たらない。AI で作った声であることを、動画の説明に書いておくのをすすめる",
+                summary: L("Qwen3-TTS（Apache License 2.0）で生成する音声です。クレジット表記の義務は確認されていません。AI 生成音声であることを動画の説明に記載することを推奨します。", "This voice is generated with Qwen3-TTS (Apache License 2.0). No credit requirement has been identified. Noting in the video description that the voice is AI-generated is recommended."),
                 links: [
-                    .init(title: "Qwen3-TTS モデルカード", url: URL(string: "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice")!),
+                    .init(title: L("Qwen3-TTS モデルカード", "Qwen3-TTS Model Card"), url: URL(string: "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice")!),
                 ]
             )
         }

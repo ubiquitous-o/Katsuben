@@ -19,7 +19,7 @@ public enum CaptureSource: Identifiable, Hashable {
         switch self {
         case .display(let d):
             let name = NSScreen.screens.first { ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID) == d.displayID }?.localizedName
-            return name ?? "ディスプレイ \(d.displayID)"
+            return name ?? L("ディスプレイ \(d.displayID)", "Display \(d.displayID)")
         case .window(let w):
             let app = w.owningApplication?.applicationName ?? ""
             let title = w.title ?? ""

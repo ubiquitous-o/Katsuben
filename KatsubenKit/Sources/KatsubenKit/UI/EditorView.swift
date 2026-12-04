@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import SwiftUI
 
@@ -26,9 +27,9 @@ struct EditorView: View {
                 Button {
                     app.closeEditor()
                 } label: {
-                    Label("新しい録画", systemImage: "chevron.backward")
+                    Label(L("新規録画", "New Recording"), systemImage: "chevron.backward")
                 }
-                .help("録画画面へ戻る（編集内容は保存される）")
+                .help(L("録画画面に戻ります（編集内容は保存されます）", "Return to the recording screen (your edits are saved)"))
             }
             ToolbarItem(placement: .principal) {
                 Text(model.manifest.name).font(.headline)
@@ -37,20 +38,51 @@ struct EditorView: View {
                 Button {
                     model.showExport = true
                 } label: {
-                    Label("書き出す", systemImage: "square.and.arrow.up")
+                    Label(L("書き出し", "Export"), systemImage: "square.and.arrow.up")
                 }
-                .help("MP4 に書き出す（⌘E）")
+                .help(L("MP4 に書き出します（⌘E）", "Export to MP4 (⌘E)"))
             }
         }
         .sheet(isPresented: $model.showExport) {
             ExportSheet(model: model)
         }
-        .alert("問題", isPresented: Binding(get: { model.notice != nil }, set: { if !$0 { model.notice = nil } })) {
+        .alert(L("エラー", "Error"), isPresented: Binding(get: { model.notice != nil }, set: { if !$0 { model.notice = nil } })) {
             Button("OK") { model.notice = nil }
         } message: {
             Text(model.notice ?? "")
         }
-        .onDeleteCommand { model.deleteSelection() }
+        .background(EditorKeyMonitor { event in handleKey(event) })
+    }
+
+    /// 編集画面のキー操作。処理したら true
+    private func handleKey(_ event: NSEvent) -> Bool {
+        switch event.keyCode {
+        case 49: // スペース
+            model.togglePlay()
+            return true
+        case 51, 117: // Delete / Forward Delete
+            model.deleteSelection()
+            return true
+        case 53: // Esc
+            if model.tool == .razor {
+                model.tool = .select
+            } else {
+                model.clearClipSelection()
+            }
+            return true
+        default:
+            break
+        }
+        switch event.charactersIgnoringModifiers?.lowercased() {
+        case "c":
+            model.tool = .razor
+            return true
+        case "v":
+            model.tool = .select
+            return true
+        default:
+            return false
+        }
     }
 
     // MARK: プレビュー
@@ -77,7 +109,7 @@ struct EditorView: View {
                             model.setZoomCenter(previewFraction: p)
                         })
                 } else {
-                    ProgressView("読み込み中")
+                    ProgressView(L("読み込み中…", "Loading…"))
                 }
                 if let busy = model.busy {
                     VStack {
@@ -85,7 +117,7 @@ struct EditorView: View {
                         HStack(spacing: 10) {
                             ProgressView().controlSize(.small)
                             Text(busy).font(.callout)
-                            Button("中止") { model.cancelWork() }
+                            Button(L("キャンセル", "Cancel")) { model.cancelWork() }
                                 .controlSize(.small)
                         }
                         .padding(.horizontal, 14)
@@ -109,7 +141,7 @@ struct EditorView: View {
                 Image(systemName: "backward.end.fill")
             }
             .buttonStyle(.borderless)
-            .help("先頭へ")
+            .help(L("先頭に移動", "Go to Start"))
 
             Button {
                 model.togglePlay()
@@ -119,78 +151,134 @@ struct EditorView: View {
                     .frame(width: 24)
             }
             .buttonStyle(.borderless)
-            .keyboardShortcut(.space, modifiers: [])
-            .help("再生 / 停止（スペース）")
+            .help(L("再生／一時停止（スペース）", "Play/Pause (Space)"))
 
-            // 書き出した動画での時刻と長さ（トリム・カット・早送りを反映）
+            // 書き出した動画での時刻と長さ（トリム・削除・速度変更を反映）
             Text("\(timecode(model.timeMap.output(source: model.currentTime))) / \(timecode(model.timeMap.outputDuration))")
                 .font(.callout.monospacedDigit())
                 .foregroundStyle(.secondary)
-                .help("書き出した動画での位置 / 長さ")
+                .help(L("書き出し後の再生位置 / 長さ", "Position / duration in the exported video"))
+
+            Picker("", selection: $model.tool) {
+                Image(systemName: "cursorarrow")
+                    .help(L("選択ツール（V）：クリップをクリックして選択、ドラッグで範囲を選択", "Selection Tool (V): click a clip to select it, drag to select a range"))
+                    .tag(EditTool.select)
+                Image(systemName: "scissors")
+                    .help(L("レーザーツール（C）：クリックした位置でクリップを分割", "Razor Tool (C): click to split the clip at that point"))
+                    .tag(EditTool.razor)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+            .help(L("選択ツール（V）／レーザーツール（C）", "Selection Tool (V) / Razor Tool (C)"))
 
             Spacer()
 
             if let edit = model.selectedEdit {
-                // 選んでいるカット・早送りの区間を変える
+                // 選択中の区間（削除・速度変更）の種類を変える
                 Menu {
-                    Button("カット") { model.changeSelectedEdit(rate: nil) }
+                    Button(L("削除", "Delete")) { model.changeSelectedEdit(rate: nil) }
                     ForEach(EditSettings.rates, id: \.self) { rate in
-                        Button("早送り ×\(Int(rate))") { model.changeSelectedEdit(rate: rate) }
+                        Button(L("速度 ×\(Int(rate))", "Speed ×\(Int(rate))")) { model.changeSelectedEdit(rate: rate) }
                     }
                 } label: {
-                    Label(edit.kind == .cut ? "カット" : "早送り \(edit.label)", systemImage: edit.kind == .cut ? "scissors" : "forward.fill")
+                    Label(edit.kind == .cut ? L("削除", "Deleted") : L("速度 \(edit.label)", "Speed \(edit.label)"), systemImage: edit.kind == .cut ? "trash" : "forward.fill")
                 }
                 .controlSize(.small)
                 .fixedSize()
-                .help("この区間の種類を変える")
+                .help(L("選択中の区間の種類を変更", "Change the type of the selected segment"))
                 Button {
                     model.removeSelectedEdit()
                 } label: {
-                    Label("元に戻す", systemImage: "arrow.uturn.backward")
+                    Label(L("復元", "Restore"), systemImage: "arrow.uturn.backward")
                 }
                 .controlSize(.small)
-                .help("このカット・早送りをやめて、元の映像に戻す（Delete）")
+                .help(L("削除・速度変更を解除し、元の映像に戻します", "Remove the deletion or speed change and restore the original footage"))
             } else {
                 Button {
                     model.applyEdit(rate: nil)
                 } label: {
-                    Label("カット", systemImage: "scissors")
+                    Label(L("削除", "Delete"), systemImage: "trash")
                 }
                 .controlSize(.small)
                 .disabled(model.selection == nil)
-                .help("選んだ範囲を取り除く。範囲は、タイムラインの「映像」の行をドラッグして選ぶ")
+                .help(L("選択中のクリップまたは範囲を削除し、前後を詰めます（Delete）", "Delete the selected clip or range and close the gap (Delete)"))
                 Menu {
                     ForEach(EditSettings.rates, id: \.self) { rate in
                         Button("×\(Int(rate))") { model.applyEdit(rate: rate) }
                     }
                 } label: {
-                    Label("早送り", systemImage: "forward.fill")
+                    Label(L("速度変更", "Speed"), systemImage: "forward.fill")
                 }
                 .controlSize(.small)
                 .fixedSize()
                 .disabled(model.selection == nil)
-                .help("選んだ範囲を速くする（その間、音は消える）。範囲は、タイムラインの「映像」の行をドラッグして選ぶ")
+                .help(L("選択中のクリップまたは範囲の再生速度を上げます（その区間は無音になります）", "Speed up the selected clip or range (audio is muted in that segment)"))
             }
             Menu {
-                Button("ここから始める") { model.trimStartHere() }
-                Button("ここで終わる") { model.trimEndHere() }
+                Button(L("再生位置を開始点に設定", "Set Start to Playhead")) { model.trimStartHere() }
+                Button(L("再生位置を終了点に設定", "Set End to Playhead")) { model.trimEndHere() }
                 Divider()
-                Button("トリムをやめる") { model.manifest.trim = TrimSettings() }
+                Button(L("トリムを解除", "Clear Trim")) { model.manifest.trim = TrimSettings() }
             } label: {
-                Label("トリム", systemImage: "timeline.selection")
+                Label(L("トリム", "Trim"), systemImage: "timeline.selection")
             }
             .controlSize(.small)
             .fixedSize()
-            .help("再生位置を、書き出しの始まり・終わりにする。タイムラインの青いつまみでも動かせる")
+            .help(L("書き出し範囲の開始点・終了点を設定します。タイムラインのハンドルでも変更できます", "Set the start and end of the export range. You can also drag the handles in the timeline"))
 
             Button {
                 model.addZoom(at: model.currentTime)
             } label: {
-                Label("ここにズームを追加", systemImage: "plus.magnifyingglass")
+                Label(L("ズームを追加", "Add Zoom"), systemImage: "plus.magnifyingglass")
             }
             .controlSize(.small)
+            .help(L("再生位置にズームを追加", "Add a zoom at the playhead"))
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 7)
+    }
+}
+
+/// 編集画面のキー操作を受け取る。
+/// 文字入力中、シート表示中、ほかのウィンドウが前面のとき、⌘ / ⌃ / ⌥ つきのときは素通しする
+private struct EditorKeyMonitor: NSViewRepresentable {
+    let handler: (NSEvent) -> Bool
+
+    func makeNSView(context: Context) -> MonitorView {
+        let view = MonitorView()
+        view.handler = handler
+        return view
+    }
+
+    func updateNSView(_ view: MonitorView, context: Context) {
+        view.handler = handler
+    }
+
+    static func dismantleNSView(_ view: MonitorView, coordinator: ()) {
+        view.stop()
+    }
+
+    final class MonitorView: NSView {
+        var handler: ((NSEvent) -> Bool)?
+        private var monitor: Any?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            stop()
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self, let window = self.window, event.window === window, window.attachedSheet == nil else { return event }
+                if !event.modifierFlags.intersection([.command, .control, .option]).isEmpty { return event }
+                // テキスト入力中（日本語入力の変換中を含む）は、入力を優先する
+                if window.firstResponder is NSText { return event }
+                return self.handler?(event) == true ? nil : event
+            }
+        }
+
+        func stop() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+        }
     }
 }

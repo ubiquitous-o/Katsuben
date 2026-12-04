@@ -63,7 +63,7 @@ final class MovieWriter {
 
     func start() throws {
         guard writer.startWriting() else {
-            throw writer.error ?? NSError(domain: "Katsuben", code: 1, userInfo: [NSLocalizedDescriptionKey: "書き込みを開始できない"])
+            throw writer.error ?? NSError(domain: "Katsuben", code: 1, userInfo: [NSLocalizedDescriptionKey: L("書き込みを開始できませんでした。", "Could not start writing.")])
         }
     }
 

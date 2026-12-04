@@ -29,12 +29,12 @@ struct HomeView: View {
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("最近のプロジェクト")
+            Text(L("最近使ったプロジェクト", "Recent Projects"))
                 .font(.headline)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 12)
             if app.recents.isEmpty {
-                Text("まだ無い。録画するとここに並ぶ")
+                Text(L("プロジェクトはありません。録画するとここに表示されます。", "No projects yet. Recordings appear here."))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 14)
@@ -57,7 +57,7 @@ struct HomeView: View {
             Button {
                 app.openPanel()
             } label: {
-                Label("プロジェクトを開く…", systemImage: "folder")
+                Label(L("プロジェクトを開く…", "Open Project…"), systemImage: "folder")
             }
             .buttonStyle(.borderless)
             .padding(12)
@@ -69,10 +69,10 @@ struct HomeView: View {
     private var sourcePicker: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("新しい録画").font(.title2.bold())
+                Text(L("新規録画", "New Recording")).font(.title2.bold())
                 Spacer()
                 Picker("", selection: $model.tab) {
-                    ForEach(RecorderModel.SourceTab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    ForEach(RecorderModel.SourceTab.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
@@ -82,15 +82,15 @@ struct HomeView: View {
                 } label: {
                     Image(systemName: "arrow.clockwise")
                 }
-                .help("一覧を更新")
+                .help(L("一覧を更新", "Refresh"))
                 .disabled(model.isLoading)
             }
 
             if !model.screenGranted {
                 permissionNotice(
-                    "画面収録が許可されていない",
-                    detail: "システム設定 → プライバシーとセキュリティ → 画面収録とシステムオーディオ録音 で Katsuben を許可して、アプリを開き直して",
-                    button: "設定を開く"
+                    L("画面収録が許可されていません", "Screen recording is not allowed"),
+                    detail: L("システム設定 > プライバシーとセキュリティ > 画面収録とシステムオーディオ録音 で Katsuben を許可し、アプリを再起動してください。", "Allow Katsuben in System Settings > Privacy & Security > Screen & System Audio Recording, then relaunch the app."),
+                    button: L("設定を開く", "Open Settings")
                 ) {
                     Permissions.requestScreenRecording()
                     Permissions.openSettings(.screen)
@@ -106,7 +106,7 @@ struct HomeView: View {
                 }
                 .padding(2)
                 if model.sources.isEmpty, model.screenGranted, !model.isLoading {
-                    Text(model.tab == .window ? "録画できるウィンドウが見つからない" : "ディスプレイが見つからない")
+                    Text(model.tab == .window ? L("録画可能なウィンドウがありません。", "No recordable windows found.") : L("ディスプレイが見つかりません。", "No displays found."))
                         .foregroundStyle(.secondary)
                         .padding(.top, 40)
                 }
@@ -144,41 +144,41 @@ struct HomeView: View {
 
             Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
                 GridRow {
-                    Text("マイク").foregroundStyle(.secondary)
+                    Text(L("マイク", "Microphone")).foregroundStyle(.secondary)
                     Picker("", selection: $model.micID) {
-                        Text("使わない").tag("")
+                        Text(L("なし", "None")).tag("")
                         ForEach(model.microphones) { Text($0.name).tag($0.id) }
                     }
                     .labelsHidden()
                     .frame(width: 220)
-                    Toggle("Mac の音も録る", isOn: $model.systemAudio)
+                    Toggle(L("システム音声を収録", "Record System Audio"), isOn: $model.systemAudio)
                 }
                 GridRow {
-                    Text("カメラ").foregroundStyle(.secondary)
+                    Text(L("カメラ", "Camera")).foregroundStyle(.secondary)
                     Picker("", selection: $model.cameraID) {
-                        Text("使わない").tag("")
+                        Text(L("なし", "None")).tag("")
                         ForEach(model.cameras) { Text($0.name).tag($0.id) }
                     }
                     .labelsHidden()
                     .frame(width: 220)
-                    Toggle("カーソルを映す", isOn: $model.showsCursor)
+                    Toggle(L("カーソルを表示", "Show Cursor"), isOn: $model.showsCursor)
                 }
                 GridRow {
-                    Text("キー入力").foregroundStyle(.secondary)
+                    Text(L("キー入力", "Keystrokes")).foregroundStyle(.secondary)
                     Picker("", selection: $model.keyMode) {
                         ForEach(KeyRecordMode.allCases, id: \.self) { Text($0.label).tag($0) }
                     }
                     .labelsHidden()
                     .frame(width: 220)
-                    .help("「すべてのキー」は、打った文字も記録して動画に出す。パスワードなどを打つ録画では「ショートカットのみ」にする")
+                    .help(L("「すべてのキー」では、入力した文字も記録され、動画に表示されます。パスワードなどを入力する録画では「ショートカットのみ」を選択してください", "All Keys also records typed text and shows it in the video. Choose Shortcuts Only when you will type passwords or other sensitive text"))
                     if model.keyMode != .none, !model.inputGranted {
                         Button {
                             Permissions.requestInputMonitoring()
                             Permissions.openSettings(.input)
                         } label: {
-                            Label("入力監視の許可が必要", systemImage: "exclamationmark.triangle.fill")
+                            Label(L("入力監視の許可が必要です", "Input Monitoring Required"), systemImage: "exclamationmark.triangle.fill")
                         }
-                        .help("許可が無いとキー入力は記録されない（マウスは記録される）")
+                        .help(L("許可がない場合、キー入力は記録されません（マウス操作は記録されます）", "Without this permission, keystrokes are not recorded (mouse activity is still recorded)"))
                     } else {
                         Picker("", selection: $model.fps) {
                             Text("60 fps").tag(60)
@@ -195,7 +195,7 @@ struct HomeView: View {
             Button {
                 Task { await model.start() }
             } label: {
-                Label("録画を開始", systemImage: "record.circle")
+                Label(L("録画を開始", "Start Recording"), systemImage: "record.circle")
                     .font(.title3.bold())
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)

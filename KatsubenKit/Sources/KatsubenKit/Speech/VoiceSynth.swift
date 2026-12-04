@@ -9,6 +9,7 @@ public struct VoiceOption: Identifiable, Hashable, Sendable {
 
 public enum VoiceSynthError: LocalizedError {
     case voicevoxUnreachable(String)
+    case voicevoxNotLocal(String)
     case voicevoxFailed(Int)
     case voicevoxSpeakerMissing
     case modelDownloadFailed(String)
@@ -16,11 +17,12 @@ public enum VoiceSynthError: LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .modelDownloadFailed(let reason): "AI 音声モデルをダウンロードできなかった。通信を確かめて、もう一度試して（\(reason)）"
-        case .voicevoxSpeakerMissing: "選んでいるキャラクターが VOICEVOX に見つからない。一覧を取得して選び直して"
-        case .voicevoxUnreachable(let url): "VOICEVOX に接続できない（\(url)）。VOICEVOX アプリを起動してから試して"
-        case .voicevoxFailed(let code): "VOICEVOX がエラーを返した（HTTP \(code)）"
-        case .empty: "音声を作れなかった"
+        case .modelDownloadFailed(let reason): L("AI 音声モデルをダウンロードできませんでした。ネットワーク接続を確認して、もう一度お試しください。（\(reason)）", "Could not download the AI voice model. Check your network connection and try again. (\(reason))")
+        case .voicevoxSpeakerMissing: L("選択中のキャラクターが VOICEVOX に見つかりません。キャラクター一覧を取得して、選択し直してください。", "The selected character was not found in VOICEVOX. Reload the character list and select again.")
+        case .voicevoxUnreachable(let url): L("VOICEVOX に接続できません（\(url)）。VOICEVOX アプリを起動してから、もう一度お試しください。", "Could not connect to VOICEVOX (\(url)). Launch the VOICEVOX app and try again.")
+        case .voicevoxNotLocal(let host): L("このプロジェクトでは、VOICEVOX の接続先がこの Mac 以外（\(host)）に設定されています。Katsuben はこの Mac 上の VOICEVOX にのみ接続するため、接続を中止しました。", "This project points VOICEVOX to a host other than this Mac (\(host)). Katsuben only connects to VOICEVOX running on this Mac, so the connection was not made.")
+        case .voicevoxFailed(let code): L("VOICEVOX がエラーを返しました（HTTP \(code)）。", "VOICEVOX returned an error (HTTP \(code)).")
+        case .empty: L("音声を生成できませんでした。", "Could not generate audio.")
         }
     }
 }
@@ -31,13 +33,27 @@ public actor VoiceSynth {
 
     private var qwen: TTSKit?
 
+    // MARK: 接続先
+
+    /// VOICEVOX の接続先。この Mac の中（ループバック）だけを許す。
+    /// 接続先はプロジェクトのファイルに入っているので、人からもらったプロジェクトが
+    /// 字幕の文面を外のサーバーへ送らせることがないようにする
+    public static func voicevoxBase(_ string: String) throws -> URL {
+        guard let url = URL(string: string), let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let host = url.host?.lowercased(), !host.isEmpty else {
+            throw VoiceSynthError.voicevoxUnreachable(string)
+        }
+        guard ["127.0.0.1", "localhost", "::1"].contains(host) else {
+            throw VoiceSynthError.voicevoxNotLocal(host)
+        }
+        return url
+    }
+
     // MARK: 話者の一覧
 
     /// VOICEVOX エンジンから話者とスタイルの一覧を取る
     public static func voicevoxSpeakers(baseURL: String) async throws -> [VoiceOption] {
-        guard let url = URL(string: baseURL)?.appendingPathComponent("speakers") else {
-            throw VoiceSynthError.voicevoxUnreachable(baseURL)
-        }
+        let url = try voicevoxBase(baseURL).appendingPathComponent("speakers")
         struct Speaker: Decodable {
             struct Style: Decodable {
                 var name: String
@@ -62,7 +78,7 @@ public actor VoiceSynth {
 
     /// 選んでいる声（スタイル ID）のキャラクター名と利用規約の文面を、VOICEVOX エンジンから取る
     public static func voicevoxPolicy(baseURL: String, styleID: Int) async throws -> (character: String, policy: String) {
-        guard let base = URL(string: baseURL) else { throw VoiceSynthError.voicevoxUnreachable(baseURL) }
+        let base = try voicevoxBase(baseURL)
         struct Speaker: Decodable {
             struct Style: Decodable { var id: Int }
             var name: String
@@ -98,7 +114,7 @@ public actor VoiceSynth {
 
     public static func qwenSpeakers() -> [VoiceOption] {
         let names: [String: String] = [
-            "ono-anna": "Ono Anna（日本語・女性）", "ryan": "Ryan", "aiden": "Aiden", "sohee": "Sohee",
+            "ono-anna": L("Ono Anna（日本語・女性）", "Ono Anna (Japanese, Female)"), "ryan": "Ryan", "aiden": "Aiden", "sohee": "Sohee",
             "eric": "Eric", "dylan": "Dylan", "serena": "Serena", "vivian": "Vivian", "uncle-fu": "Uncle Fu",
         ]
         return Qwen3Speaker.allCases.map { VoiceOption(id: $0.rawValue, name: names[$0.rawValue] ?? $0.rawValue) }
@@ -122,8 +138,8 @@ public actor VoiceSynth {
     }
 
     private func voicevox(text: String, settings: VoiceSettings, to url: URL) async throws {
-        guard let base = URL(string: settings.voicevoxURL),
-              var query = URLComponents(url: base.appendingPathComponent("audio_query"), resolvingAgainstBaseURL: false) else {
+        let base = try Self.voicevoxBase(settings.voicevoxURL)
+        guard var query = URLComponents(url: base.appendingPathComponent("audio_query"), resolvingAgainstBaseURL: false) else {
             throw VoiceSynthError.voicevoxUnreachable(settings.voicevoxURL)
         }
         let speaker = URLQueryItem(name: "speaker", value: String(settings.voicevoxSpeaker))
@@ -184,18 +200,18 @@ public actor VoiceSynth {
         let ready = ModelStorage.directory.appendingPathComponent("qwen3-tts-0.6b.ready")
         var folder: URL?
         if !FileManager.default.fileExists(atPath: ready.path) {
-            status("AI 音声モデルをダウンロード中（約 1GB）")
+            status(L("AI 音声モデルをダウンロード中…（約 1 GB）", "Downloading AI voice model… (about 1 GB)"))
             let config = TTSKitConfig(model: .qwen3TTS_0_6b)
             let hub = HubApiWrapper(downloadBase: ModelStorage.directory)
             do {
                 folder = try await hub.snapshot(from: .init(id: config.modelRepo), matching: config.downloadPatterns) { progress in
-                    status("AI 音声モデルをダウンロード中 \(Int(progress.fractionCompleted * 100))%")
+                    status(L("AI 音声モデルをダウンロード中… \(Int(progress.fractionCompleted * 100))%", "Downloading AI voice model… \(Int(progress.fractionCompleted * 100))%"))
                 }
             } catch {
                 throw VoiceSynthError.modelDownloadFailed(error.localizedDescription)
             }
         }
-        status("AI 音声モデルを読み込み中（初回は数分かかることがある）")
+        status(L("AI 音声モデルを読み込み中…（初回は数分かかる場合があります）", "Loading AI voice model… (the first run may take a few minutes)"))
         do {
             let kit = try await TTSKit(model: .qwen3TTS_0_6b, modelFolder: folder, downloadBase: ModelStorage.directory)
             try? Data().write(to: ready)

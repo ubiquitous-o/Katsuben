@@ -17,12 +17,12 @@ struct VoiceTermsBox: View {
         VStack(alignment: .leading, spacing: 8) {
             if let credit = terms.credit {
                 HStack(spacing: 8) {
-                    Text("クレジット表記").font(.caption).foregroundStyle(.secondary)
+                    Text(L("クレジット表記", "Credit")).font(.caption).foregroundStyle(.secondary)
                     Text(credit)
                         .font(.callout.monospaced())
                         .textSelection(.enabled)
                     Spacer()
-                    Button(copied ? "コピーした" : "コピー") {
+                    Button(copied ? L("コピー済み", "Copied") : L("コピー", "Copy")) {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(credit, forType: .string)
                         copied = true
@@ -69,27 +69,27 @@ struct CreditControls: View {
     var compact = false
 
     var body: some View {
-        Toggle("動画にクレジットを入れる", isOn: $model.manifest.credit.enabled)
+        Toggle(L("動画にクレジットを表示", "Show Credit in Video"), isOn: $model.manifest.credit.enabled)
         if model.manifest.credit.enabled {
             if !compact {
-                Picker("位置", selection: $model.manifest.credit.anchor) {
+                Picker(L("位置", "Position"), selection: $model.manifest.credit.anchor) {
                     ForEach(OverlayAnchor.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
-                Picker("出す時間", selection: $model.manifest.credit.timing) {
+                Picker(L("表示タイミング", "Timing"), selection: $model.manifest.credit.timing) {
                     ForEach(CreditTiming.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
-                SliderRow(title: "文字の大きさ", value: $model.manifest.credit.size, range: 0.014...0.045) { String(format: "%.1f%%", $0 * 100) }
-                TextField("文面", text: $model.manifest.credit.customText, prompt: Text(model.manifest.automaticCreditText ?? "空なら入れない"))
+                SliderRow(title: L("文字サイズ", "Text Size"), value: $model.manifest.credit.size, range: 0.014...0.045) { String(format: "%.1f%%", $0 * 100) }
+                TextField(L("テキスト", "Text"), text: $model.manifest.credit.customText, prompt: Text(model.manifest.automaticCreditText ?? L("空欄の場合は表示しません", "Leave empty to show nothing")))
             }
             if let text = model.manifest.creditText {
-                Text("入る文面：\(text)").font(.caption).foregroundStyle(.secondary)
+                Text(L("表示テキスト: \(text)", "Text shown: \(text)")).font(.caption).foregroundStyle(.secondary)
             } else {
-                Text("いまの声はクレジット表記が要らないので、何も入らない。入れたいときは文面を書く")
+                Text(L("現在の音声はクレジット表記が不要なため、何も表示されません。表示する場合はテキストを入力してください。", "The current voice does not require a credit, so nothing is shown. Enter text to show one."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
         } else if model.manifest.automaticCreditText != nil {
-            Label("動画には入らない。概要欄など、動画と一緒に見える場所に自分で書いて", systemImage: "exclamationmark.triangle.fill")
+            Label(L("動画には表示されません。概要欄など、動画と併せて閲覧できる場所に記載してください。", "The credit is not shown in the video. Include it where viewers can see it with the video, such as the description."), systemImage: "exclamationmark.triangle.fill")
                 .font(.caption)
                 .foregroundStyle(.orange)
         }
@@ -113,9 +113,9 @@ struct PolicySheet: View {
             }
             .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 8))
             HStack {
-                Text("VOICEVOX アプリから取得した文面").font(.caption).foregroundStyle(.secondary)
+                Text(L("VOICEVOX アプリから取得", "Retrieved from the VOICEVOX app")).font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                Button("閉じる") { dismiss() }.keyboardShortcut(.defaultAction)
+                Button(L("閉じる", "Close")) { dismiss() }.keyboardShortcut(.defaultAction)
             }
         }
         .padding(20)
@@ -131,7 +131,7 @@ struct LicensesView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("ライセンスと謝辞").font(.title3.bold())
+                Text(L("ライセンスと謝辞", "Licenses and Acknowledgments")).font(.title3.bold())
                 Spacer()
                 Picker("", selection: $selection) {
                     ForEach(LicenseDocument.all) { Text($0.title).tag($0.id) }
@@ -149,7 +149,7 @@ struct LicensesView: View {
             .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 8))
             HStack {
                 Spacer()
-                Button("閉じる") { dismiss() }.keyboardShortcut(.defaultAction)
+                Button(L("閉じる", "Close")) { dismiss() }.keyboardShortcut(.defaultAction)
             }
         }
         .padding(20)
@@ -171,18 +171,24 @@ public enum KatsubenResources {
 /// アプリの「ライセンスと謝辞」に並べる文書
 struct LicenseDocument: Identifiable {
     var id: String
-    var title: String
+    var ja: String
+    var en: String
     var file: String
+
+    var title: String { L(ja, en) }
     var ext: String
+    /// 英語表示のときに使う文書。無ければ file を使う
+    var enFile: String?
 
     var text: String {
+        let file = L(self.file, enFile ?? self.file)
         let text = KatsubenResources.text(named: "\(file).\(ext)")
-        return text.isEmpty ? "文書を読み込めなかった: \(file).\(ext)" : text
+        return text.isEmpty ? L("文書を読み込めませんでした: \(file).\(ext)", "Could not load the document: \(file).\(ext)") : text
     }
 
     static let all: [LicenseDocument] = [
-        .init(id: "notices", title: "概要と声の利用条件", file: "THIRD_PARTY_NOTICES", ext: "md"),
-        .init(id: "argmax-license", title: "Argmax OSS（WhisperKit / TTSKit）LICENSE", file: "ArgmaxOSS-LICENSE", ext: "txt"),
-        .init(id: "argmax-notices", title: "Argmax OSS NOTICES", file: "ArgmaxOSS-NOTICES", ext: "txt"),
+        .init(id: "notices", ja: "概要と音声の利用条件", en: "Overview and Voice Terms", file: "THIRD_PARTY_NOTICES", ext: "md", enFile: "THIRD_PARTY_NOTICES.en"),
+        .init(id: "argmax-license", ja: "Argmax OSS（WhisperKit / TTSKit）LICENSE", en: "Argmax OSS (WhisperKit / TTSKit) LICENSE", file: "ArgmaxOSS-LICENSE", ext: "txt"),
+        .init(id: "argmax-notices", ja: "Argmax OSS NOTICES", en: "Argmax OSS NOTICES", file: "ArgmaxOSS-NOTICES", ext: "txt"),
     ]
 }

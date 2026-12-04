@@ -17,27 +17,27 @@ struct ExportSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("MP4 に書き出す").font(.title3.bold())
+            Text(L("MP4 書き出し", "Export to MP4")).font(.title3.bold())
 
             Form {
-                Picker("コーデック", selection: $model.manifest.export.codec) {
+                Picker(L("コーデック", "Codec"), selection: $model.manifest.export.codec) {
                     ForEach(ExportCodec.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
-                Picker("解像度", selection: $model.manifest.export.resolution) {
+                Picker(L("解像度", "Resolution"), selection: $model.manifest.export.resolution) {
                     ForEach(ExportResolution.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
-                Picker("フレームレート", selection: $model.manifest.export.fps) {
+                Picker(L("フレームレート", "Frame Rate"), selection: $model.manifest.export.fps) {
                     Text("60 fps").tag(60)
                     Text("30 fps").tag(30)
                     Text("24 fps").tag(24)
                 }
-                Picker("画質", selection: $model.manifest.export.quality) {
+                Picker(L("画質", "Quality"), selection: $model.manifest.export.quality) {
                     ForEach(ExportQuality.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
                 .pickerStyle(.segmented)
-                LabeledContent("出力") {
+                LabeledContent(L("出力", "Output")) {
                     let mbps = Double(model.manifest.export.bitrate(for: size)) / 1_000_000
-                    Text("\(Int(size.width))×\(Int(size.height))・\(timecode(seconds))・約 \(String(format: "%.0f", mbps * seconds / 8)) MB")
+                    Text(L("\(Int(size.width))×\(Int(size.height))・\(timecode(seconds))・約 \(String(format: "%.0f", mbps * seconds / 8)) MB", "\(Int(size.width))×\(Int(size.height)), \(timecode(seconds)), about \(String(format: "%.0f", mbps * seconds / 8)) MB"))
                         .foregroundStyle(.secondary)
                 }
             }
@@ -47,7 +47,7 @@ struct ExportSheet: View {
 
             if model.manifest.voice.usesCharacterVoice {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("この動画はキャラクターの声を使っている").font(.callout.bold())
+                    Text(L("この動画はキャラクター音声を使用しています", "This video uses a character voice")).font(.callout.bold())
                     VoiceTermsBox(terms: model.manifest.voice.terms)
                     Divider()
                     CreditControls(model: model, compact: true)
@@ -59,15 +59,15 @@ struct ExportSheet: View {
 
             if let progress {
                 ProgressView(value: progress) {
-                    Text("書き出し中 \(Int(progress * 100))%").font(.callout)
+                    Text(L("書き出し中… \(Int(progress * 100))%", "Exporting… \(Int(progress * 100))%")).font(.callout)
                 }
             }
             if let finishedURL {
                 HStack {
                     Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                    Text("書き出した: \(finishedURL.lastPathComponent)").lineLimit(1)
+                    Text(L("書き出し完了: \(finishedURL.lastPathComponent)", "Exported: \(finishedURL.lastPathComponent)")).lineLimit(1)
                     Spacer()
-                    Button("Finder で表示") { NSWorkspace.shared.activateFileViewerSelecting([finishedURL]) }
+                    Button(L("Finder に表示", "Show in Finder")) { NSWorkspace.shared.activateFileViewerSelecting([finishedURL]) }
                 }
             }
             if let errorText {
@@ -79,11 +79,11 @@ struct ExportSheet: View {
             HStack {
                 Spacer()
                 if progress != nil {
-                    Button("中止") { exporter?.cancel() }
+                    Button(L("キャンセル", "Cancel")) { exporter?.cancel() }
                 } else {
-                    Button("閉じる") { dismiss() }
+                    Button(L("閉じる", "Close")) { dismiss() }
                         .keyboardShortcut(.cancelAction)
-                    Button("書き出す…") { start() }
+                    Button(L("書き出し…", "Export…")) { start() }
                         .buttonStyle(.borderedProminent)
                         .keyboardShortcut(.defaultAction)
                 }
@@ -116,9 +116,9 @@ struct ExportSheet: View {
                 }
                 finishedURL = url
             } catch is CancellationError {
-                errorText = "中止した"
+                errorText = L("書き出しをキャンセルしました。", "Export was canceled.")
             } catch {
-                errorText = "書き出しに失敗: \(error.localizedDescription)"
+                errorText = L("書き出しに失敗しました: \(error.localizedDescription)", "Export failed: \(error.localizedDescription)")
             }
             progress = nil
             self.exporter = nil

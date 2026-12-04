@@ -7,9 +7,9 @@ public enum KeyRecordMode: String, CaseIterable, Sendable {
 
     public var label: String {
         switch self {
-        case .none: "記録しない"
-        case .shortcuts: "ショートカットのみ"
-        case .all: "すべてのキー"
+        case .none: L("記録しない", "Off")
+        case .shortcuts: L("ショートカットのみ", "Shortcuts Only")
+        case .all: L("すべてのキー", "All Keys")
         }
     }
 }
