@@ -73,12 +73,14 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-  # ここではコードをビルドしない。ビルド済みの zip を受け取って、リリースを作るだけ。
+  # ここではコードをビルドしない。ビルド済みの zip を受け取り、
+  # 固定の証明書で署名し直して、リリースを作るだけ。
+  # 証明書の秘密鍵は、このジョブにだけ渡す。
   release:
     needs: build
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    runs-on: macos-26
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:
@@ -87,37 +89,110 @@ jobs:
           name: Katsuben-${{ github.sha }}
           path: dist
 
-      - name: リリースを作る（この番号のタグがまだ無いときだけ）
+      - name: この番号のタグがあるか確認
+        id: tag
         env:
-          GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.build.outputs.version }}
         run: |
           if ! [[ "$VERSION" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
             echo "バージョン番号の形式が想定と違う: $VERSION" >&2
             exit 1
           fi
-          tag="v$VERSION"
-          zip="Katsuben-$VERSION.zip"
-          if [ ! -f "dist/$zip" ]; then
-            echo "dist/$zip が無い" >&2
+          if [ ! -f "dist/Katsuben-$VERSION.zip" ]; then
+            echo "dist/Katsuben-$VERSION.zip が無い" >&2
             exit 1
           fi
+          tag="v$VERSION"
           code=0
           git ls-remote --exit-code --tags "https://github.com/$GITHUB_REPOSITORY.git" "refs/tags/$tag" > /dev/null || code=$?
+          # 0 は「ある」、2 は「見つからない」。それ以外は通信などの失敗なので止める。
           if [ "$code" -eq 0 ]; then
             echo "$tag はすでにある。リリースは作らない。"
-            exit 0
-          fi
-          # 2 は「見つからない」。それ以外は通信などの失敗なので止める。
-          if [ "$code" -ne 2 ]; then
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+          elif [ "$code" -eq 2 ]; then
+            echo "$tag はまだ無い。リリースを作る。"
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+          else
             echo "タグの確認に失敗した（終了コード $code）" >&2
             exit 1
           fi
-          digest=$(sha256sum "dist/$zip" | cut -d ' ' -f 1)
+
+      # 毎回同じ証明書で署名すると、macOS がバージョンをまたいで同じアプリと見なすので、
+      # 画面収録などの許可が引き継がれる。証明書は scripts/create-release-certificate.sh で作る。
+      # リリースを作らない回でも署名まで行い、手順が壊れていないことを確かめる。
+      - name: 固定の証明書で署名し直す
+        id: sign
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          NEEDED: ${{ steps.tag.outputs.needed }}
+          CERTIFICATE_P12: ${{ secrets.RELEASE_CERTIFICATE_P12 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.RELEASE_CERTIFICATE_PASSWORD }}
+          # 証明書の指紋（SHA-1）。証明書が入れ替わると利用者の許可が切れるので、ここで照合する。
+          # 証明書を作り直したときは、スクリプトが表示する値に書き換える。
+          CERTIFICATE_SHA1: 0134cd9d4e9f86b549352e9e3f52b65017cdf7c9
+        run: |
+          if [ -z "$CERTIFICATE_P12" ] || [ -z "$CERTIFICATE_PASSWORD" ]; then
+            if [ "$NEEDED" = "true" ]; then
+              echo "::error::署名用の証明書が登録されていない。scripts/create-release-certificate.sh を実行する。"
+              exit 1
+            fi
+            echo "::warning::署名用の証明書が登録されていないので、署名の確認を省いた。"
+            exit 0
+          fi
+
+          zip="Katsuben-$VERSION.zip"
+          keychain="$RUNNER_TEMP/release.keychain-db"
+          keychain_password=$(openssl rand -hex 24)
+
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          printf '%s' "$CERTIFICATE_P12" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+
+          identity=$(security find-certificate -c "Katsuben Release Signing" -Z "$keychain" | awk '/^SHA-1 hash:/ { print $3 }')
+          if [ -z "$identity" ]; then
+            echo "証明書「Katsuben Release Signing」が見つからない" >&2
+            exit 1
+          fi
+
+          ditto -x -k "dist/$zip" unpacked
+          app=unpacked/Katsuben.app
+          # 中に入っているバンドルを先に、アプリ本体を最後に署名する。
+          # 署名し直すと、ビルド時に付いたデバッグ用の権限（get-task-allow）は外れる。
+          find "$app/Contents/Resources" -maxdepth 1 -name '*.bundle' -print0 |
+            xargs -0 -n 1 codesign --force --sign "$identity" --keychain "$keychain" --timestamp=none
+          codesign --force --sign "$identity" --keychain "$keychain" --timestamp=none "$app"
+          security delete-keychain "$keychain"
+
+          codesign --verify --deep --strict "$app"
+          requirement=$(codesign -d -r- "$app" 2>&1)
+          echo "$requirement"
+          expected="designated => identifier \"dev.katsuben.Katsuben\" and certificate leaf = H\"$CERTIFICATE_SHA1\""
+          if ! grep -qF "$expected" <<< "$requirement"; then
+            echo "署名の条件が想定と違う。想定: $expected" >&2
+            exit 1
+          fi
+
+          mkdir signed
+          ditto -c -k --sequesterRsrc --keepParent "$app" "signed/$zip"
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+
+      - name: リリースを作る
+        if: steps.tag.outputs.needed == 'true' && steps.sign.outputs.signed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          zip="Katsuben-$VERSION.zip"
+          digest=$(shasum -a 256 "signed/$zip" | cut -d ' ' -f 1)
           printf '%s\n\n%s\n' \
             "インストールの手順は README を参照してください。 / See the README for installation." \
             "SHA-256 ($zip): \`$digest\`" > notes.md
-          gh release create "$tag" "dist/$zip" \
+          gh release create "v$VERSION" "signed/$zip" \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "Katsuben $VERSION" \
