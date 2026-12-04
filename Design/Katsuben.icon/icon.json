@@ -1,0 +1,53 @@
+{
+  "fill": {
+    "solid": "extended-srgb:0.95294,0.92157,0.86667,1.00000"
+  },
+  "groups": [
+    {
+      "name": "Dot",
+      "layers": [
+        {
+          "name": "Dot",
+          "image-name": "4-Dot.svg"
+        }
+      ]
+    },
+    {
+      "name": "Katsu",
+      "layers": [
+        {
+          "name": "Katsu",
+          "image-name": "3-Katsu.svg"
+        }
+      ]
+    },
+    {
+      "name": "Frame",
+      "layers": [
+        {
+          "name": "FrameLine",
+          "image-name": "2-FrameLine.svg"
+        },
+        {
+          "name": "Frame",
+          "image-name": "1-Frame.svg"
+        }
+      ]
+    },
+    {
+      "name": "Paper",
+      "layers": [
+        {
+          "name": "Kinari",
+          "image-name": "0-Kinari.svg",
+          "glass": false
+        }
+      ]
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "macOS"
+    ]
+  }
+}

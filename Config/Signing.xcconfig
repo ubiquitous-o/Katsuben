@@ -1,0 +1,8 @@
+// 署名の設定。
+// 既定は「その場かぎり」の署名（-）。証明書が無くてもビルドできる。
+CODE_SIGN_IDENTITY = -
+CODE_SIGN_STYLE = Manual
+
+// この Mac だけの設定があれば、上の値を上書きする。
+// Config/Local.xcconfig は git に入れない（README の「許可」の節を見て）。
+#include? "Local.xcconfig"
