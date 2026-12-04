@@ -63,7 +63,9 @@ public struct ZoomTimeline: Sendable {
 
 /// 自動ズーム。「ここを見てほしい」という操作を見つけて、そこへのズームを作る。
 /// きっかけは 2 つ：クリック（押す少し前から寄る）と、カーソルを小さく回す・振る動き。
-/// カーソルが止まっているだけでは、ズームしない
+/// カーソルが止まっているだけでは、ズームしない。
+/// 操作のあとは引いて全体を見せる。寄ったまま続けるのは、ほぼ同じ場所を続けて操作しているあいだだけ。
+/// 次々に操作しているときは、全部には寄らない
 public enum AutoZoom {
     /// ズームのきっかけになった操作 1 つ
     struct Trigger: Equatable {
@@ -91,6 +93,10 @@ public enum AutoZoom {
         // 操作の少し前に寄り終わる。操作のあと hold 秒は寄ったままにして、それから引く
         let lead = max(0, transition) + 0.15
         let tail = max(0, params.hold) + max(0, transition)
+        /// 引き始める前に、最低でも寄ったままにする秒数
+        let minimumHold = 0.3
+        /// 次に寄る前に、引いた全体を見せておく秒数
+        let rest = 0.8
         var result: [ZoomSegment] = []
         // 直前のズームに入れた操作のうち、最後のものが終わった時刻
         var lastAction = 0.0
@@ -98,26 +104,30 @@ public enum AutoZoom {
             let start = max(0, trigger.start - lead)
             let end = min(duration, trigger.end + tail)
             guard end - start > 0.2 else { continue }
-            defer { lastAction = max(lastAction, trigger.end) }
-            guard var last = result.last, start <= last.end + max(1.0, transition * 2) else {
-                result.append(ZoomSegment(start: start, end: end, scale: scale, centerX: trigger.x, centerY: trigger.y, auto: true))
+            let segment = ZoomSegment(start: start, end: end, scale: scale, centerX: trigger.x, centerY: trigger.y, auto: true)
+            guard var last = result.last, start < last.end + rest else {
+                // 前のズームを引き終えてから、間がある：新しく寄る
+                result.append(segment)
+                lastAction = trigger.end
                 continue
             }
-            // 前のズームの最中か、終わってすぐ：いったん引かずに続ける
+            // 「ほぼ同じ場所」は、いま映っている範囲の中央あたり（幅の 4 割）
             let view = ZoomState(scale: last.scale, center: CGPoint(x: last.centerX, y: last.centerY)).cropRect
-            let margin = view.width * 0.12
-            // 前の操作が済んでから移動を始める
-            let cut = min(max(start, lastAction + 0.15), trigger.start)
-            if view.insetBy(dx: margin, dy: margin).contains(CGPoint(x: trigger.x, y: trigger.y)) || cut - last.start < 0.1 {
-                // いま映っている範囲の中：そのまま延ばす
+            let margin = view.width * 0.3
+            if start < last.end, view.insetBy(dx: margin, dy: margin).contains(CGPoint(x: trigger.x, y: trigger.y)) {
+                // 寄っているあいだに、ほぼ同じ場所を続けて操作した：寄ったまま延ばす
                 last.end = max(last.end, end)
                 result[result.count - 1] = last
-            } else {
-                // 範囲の外：横へ移動する
-                last.end = cut
+                lastAction = max(lastAction, trigger.end)
+            } else if lastAction + minimumHold + max(0, transition) + rest <= start {
+                // 別の場所、または引いたあと：前のズームを早めに引いて、全体を見せてから寄り直す
+                last.end = min(last.end, start - rest)
                 result[result.count - 1] = last
-                result.append(ZoomSegment(start: cut, end: max(end, cut + 0.2), scale: scale, centerX: trigger.x, centerY: trigger.y, auto: true))
+                result.append(segment)
+                lastAction = trigger.end
             }
+            // 引いて全体を見せる間もなく続けて操作しているときは、寄らない。
+            // （つないで寄り続けると、ずっと寄ったままになって全体が見えない）
         }
         return result
     }

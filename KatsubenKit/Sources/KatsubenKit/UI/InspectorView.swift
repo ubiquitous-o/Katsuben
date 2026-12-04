@@ -703,7 +703,7 @@ struct InspectorView: View {
                         Picker(L("キャラクター", "Character"), selection: Binding(
                             get: { String(model.manifest.voice.voicevoxSpeaker) },
                             set: { id in
-                                model.manifest.voice.voicevoxSpeaker = Int(id) ?? 46
+                                model.manifest.voice.voicevoxSpeaker = Int(id) ?? 48
                                 model.manifest.voice.voicevoxSpeakerName = model.voicevoxSpeakers.first { $0.id == id }?.name ?? ""
                             }
                         )) {

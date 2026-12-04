@@ -148,7 +148,7 @@ final class RenderExportTests: XCTestCase {
         XCTAssertEqual(seg.centerX, 0.75, accuracy: 0.001)
         XCTAssertEqual(seg.centerY, 0.3, accuracy: 0.001)
         XCTAssertEqual(seg.start, 1.15, accuracy: 0.01)
-        XCTAssertEqual(seg.end, 4.0, accuracy: 0.01)
+        XCTAssertEqual(seg.end, 3.5, accuracy: 0.01)
 
         try ProjectStore.saveEvents(events, to: dir)
         try ProjectStore.saveManifest(manifest, to: dir)
@@ -206,6 +206,29 @@ final class RenderExportTests: XCTestCase {
         XCTAssertEqual(crop.width, 0.5, accuracy: 1e-9)
     }
 
+    /// 実際の録画で、自動ズームの出方を書き出す。KATSUBEN_TEST_PROJECT にプロジェクトのパスを入れたときだけ動く
+    func testAutoZoomOnRealProject() throws {
+        guard let path = ProcessInfo.processInfo.environment["KATSUBEN_TEST_PROJECT"] else {
+            throw XCTSkip("KATSUBEN_TEST_PROJECT が無い")
+        }
+        let project = try ProjectStore.load(URL(fileURLWithPath: path))
+        let duration = project.manifest.media.duration
+        let events = project.events
+        print(String(format: "ZOOM 長さ %.1f 秒、クリック %d、カーソルの記録 %d", duration, events.clicks.count, events.mouse.count))
+        print("ZOOM クリック: " + events.clicks.map { String(format: "%.1f", $0.t) }.joined(separator: " "))
+        for w in AutoZoom.wiggles(events.mouse) {
+            print(String(format: "ZOOM 示す動き %.2f〜%.2f (%.2f, %.2f)", w.start, w.end, w.x, w.y))
+        }
+        let segments = AutoZoom.generate(events: events, duration: duration, params: AutoZoomParams(), transition: project.manifest.zoom.transition)
+        for s in segments {
+            print(String(format: "ZOOM 区間 %.2f〜%.2f (%.2f, %.2f)", s.start, s.end, s.centerX, s.centerY))
+        }
+        let timeline = ZoomTimeline(segments: segments, transition: project.manifest.zoom.transition)
+        let steps = Int(duration * 10)
+        let zoomed = (0..<max(1, steps)).filter { timeline.state(at: Double($0) / 10).scale > 1.01 }.count
+        print(String(format: "ZOOM 寄っている時間 %.0f%%、区間 %d", 100 * Double(zoomed) / Double(max(1, steps)), segments.count))
+    }
+
     func testAutoZoom() throws {
         let params = AutoZoomParams()
         func zooms(_ events: RecordedEvents, _ params: AutoZoomParams = AutoZoomParams()) -> [ZoomSegment] {
@@ -225,12 +248,12 @@ final class RenderExportTests: XCTestCase {
         events.mouse.append(MouseSample(t: 8, x: 0.7, y: 0.4))
         XCTAssertTrue(zooms(events).isEmpty)
 
-        // クリック：押す 0.75 秒前から寄り、押したあと 1.5 秒は寄ったまま、0.6 秒で引く
+        // クリック：押す 0.75 秒前から寄り、押したあと 1 秒は寄ったまま、0.6 秒で引く
         events.clicks = [ClickEvent(t: 5, x: 0.7, y: 0.4, button: 0)]
         var result = zooms(events)
         XCTAssertEqual(result.count, 1)
         XCTAssertEqual(result[0].start, 4.25, accuracy: 1e-9)
-        XCTAssertEqual(result[0].end, 7.1, accuracy: 1e-9)
+        XCTAssertEqual(result[0].end, 6.6, accuracy: 1e-9)
         XCTAssertEqual(result[0].centerX, 0.7)
         XCTAssertEqual(result[0].centerY, 0.4)
         XCTAssertEqual(result[0].scale, params.scale)
@@ -238,26 +261,60 @@ final class RenderExportTests: XCTestCase {
         // 押した瞬間には寄り終わっている
         XCTAssertEqual(ZoomTimeline(segments: result, transition: 0.6).state(at: 5).scale, 2, accuracy: 1e-9)
 
-        // 近くを続けて押したら、1 つのズームのまま延ばす
+        // ほぼ同じ場所を続けて押したら、1 つのズームのまま延ばす
         events.clicks = [ClickEvent(t: 5, x: 0.7, y: 0.4, button: 0), ClickEvent(t: 6, x: 0.75, y: 0.45, button: 0)]
         result = zooms(events)
         XCTAssertEqual(result.count, 1)
-        XCTAssertEqual(result[0].end, 8.1, accuracy: 1e-9)
+        XCTAssertEqual(result[0].end, 7.6, accuracy: 1e-9)
         XCTAssertEqual(result[0].centerX, 0.7)
 
-        // 離れた場所を続けて押したら、引かずに横へ移動する。移動は前のクリックのあと、次のクリックの前
-        events.clicks = [ClickEvent(t: 5, x: 0.7, y: 0.4, button: 0), ClickEvent(t: 6.5, x: 0.15, y: 0.8, button: 0)]
+        // 別の場所を押したら、いったん引いて全体を見せてから寄り直す（横へ移動してつながない）
+        events.clicks = [ClickEvent(t: 5, x: 0.7, y: 0.4, button: 0), ClickEvent(t: 8, x: 0.15, y: 0.8, button: 0)]
         result = zooms(events)
         XCTAssertEqual(result.count, 2)
-        XCTAssertEqual(result[0].end, result[1].start)
-        XCTAssertGreaterThan(result[1].start, 5)
-        XCTAssertLessThan(result[1].start, 6.5)
+        XCTAssertEqual(result[0].end, 6.45, accuracy: 1e-9, "前のズームを早めに引く")
+        XCTAssertEqual(result[1].start, 7.25, accuracy: 1e-9)
         XCTAssertEqual(result[1].centerX, 0.15)
-        XCTAssertEqual(result[1].end, 8.6, accuracy: 1e-9)
+        XCTAssertEqual(result[1].end, 9.6, accuracy: 1e-9)
         var timeline = ZoomTimeline(segments: result, transition: 0.6)
         XCTAssertEqual(timeline.state(at: 5).center.x, 0.7, accuracy: 1e-9)
-        XCTAssertEqual(timeline.state(at: 6.0).scale, 2, accuracy: 1e-9, "移動のあいだも引かない")
-        XCTAssertEqual(timeline.state(at: 6.5).center.x, 0.15, accuracy: 1e-9)
+        XCTAssertEqual(timeline.state(at: 5.5).scale, 2, accuracy: 1e-9, "押したあと、少しは寄ったまま")
+        XCTAssertEqual(timeline.state(at: 6.5), .identity, "あいだで引いて、全体を見せる")
+        XCTAssertEqual(timeline.state(at: 7.2), .identity)
+        XCTAssertEqual(timeline.state(at: 8).scale, 2, accuracy: 1e-9)
+        XCTAssertEqual(timeline.state(at: 8).center.x, 0.15, accuracy: 1e-9)
+
+        // 引いて見せる間もなく続けて押したら、後のほうには寄らない。前のズームはふつうに引く。
+        // 同じ画面の中でも、離れた場所なら同じ
+        for second in [ClickEvent(t: 6, x: 0.15, y: 0.8, button: 0), ClickEvent(t: 7, x: 0.55, y: 0.3, button: 0)] {
+            events.clicks = [ClickEvent(t: 5, x: 0.7, y: 0.4, button: 0), second]
+            result = zooms(events)
+            XCTAssertEqual(result.count, 1)
+            XCTAssertEqual(result[0].end, 6.6, accuracy: 1e-9)
+            XCTAssertEqual(result[0].centerX, 0.7)
+        }
+        // 寄らなかったクリックのあと、間がある次のクリックには寄る
+        events.clicks = [ClickEvent(t: 5, x: 0.7, y: 0.4, button: 0), ClickEvent(t: 6, x: 0.15, y: 0.8, button: 0), ClickEvent(t: 7.5, x: 0.2, y: 0.1, button: 0)]
+        result = zooms(events)
+        XCTAssertEqual(result.count, 2)
+        XCTAssertEqual(result[1].centerX, 0.2)
+        timeline = ZoomTimeline(segments: result, transition: 0.6)
+        XCTAssertEqual(timeline.state(at: 6.5), .identity)
+        XCTAssertEqual(timeline.state(at: 7.5).scale, 2, accuracy: 1e-9)
+
+        // 2 秒おきに次々と押しても、ずっと寄ったままにはならない。出入りの動きを除いても、4 割以上の時間は全体が見えている
+        let corners: [(x: Double, y: Double)] = [(0.2, 0.2), (0.8, 0.8), (0.2, 0.8), (0.8, 0.2), (0.2, 0.2), (0.8, 0.8)]
+        for spread in [1.0, 0.25] {
+            events.clicks = []
+            for (i, corner) in corners.enumerated() {
+                events.clicks.append(ClickEvent(t: 3 + Double(i) * 2, x: 0.5 + (corner.x - 0.5) * spread, y: 0.5 + (corner.y - 0.5) * spread, button: 0))
+            }
+            timeline = ZoomTimeline(segments: zooms(events), transition: 0.6)
+            let times = Array(stride(from: 2.0, to: 15.0, by: 0.05))
+            let wide = times.filter { timeline.state(at: $0).scale < 1.01 }.count
+            XCTAssertGreaterThan(Double(wide) / Double(times.count), 0.4, "spread \(spread)")
+            XCTAssertEqual(timeline.state(at: 3).scale, 2, accuracy: 1e-9, "最初のクリックには寄る")
+        }
 
         // あいだが空いたクリックは、別々のズーム
         events.clicks = [ClickEvent(t: 5, x: 0.7, y: 0.4, button: 0), ClickEvent(t: 12, x: 0.72, y: 0.4, button: 1)]
@@ -285,7 +342,7 @@ final class RenderExportTests: XCTestCase {
         XCTAssertEqual(result[0].centerY, 0.4, accuracy: 0.02)
         XCTAssertLessThan(result[0].start, 3)
         XCTAssertGreaterThan(result[0].start, 1.5)
-        XCTAssertEqual(result[0].end, 4.5 + 1.5 + 0.6, accuracy: 0.1)
+        XCTAssertEqual(result[0].end, 4.5 + 1.0 + 0.6, accuracy: 0.1)
         off = params
         off.onWiggle = false
         XCTAssertTrue(zooms(events, off).isEmpty)
@@ -313,12 +370,12 @@ final class RenderExportTests: XCTestCase {
         events.clicks = [ClickEvent(t: 5, x: 0.6, y: 0.4, button: 0)]
         result = zooms(events)
         XCTAssertEqual(result.count, 1)
-        XCTAssertEqual(result[0].end, 7.1, accuracy: 1e-9)
+        XCTAssertEqual(result[0].end, 6.6, accuracy: 1e-9)
 
         // 以前のプロジェクトの設定（とどまる時間と範囲）も読める。ズームの区間は失われない
         let old = try JSONDecoder().decode(AutoZoomParams.self, from: Data(#"{"dwell":1.2,"radius":0.07,"scale":2.5}"#.utf8))
         XCTAssertEqual(old.scale, 2.5)
-        XCTAssertEqual(old.hold, 1.5)
+        XCTAssertEqual(old.hold, 1.0)
         XCTAssertTrue(old.onClick && old.onWiggle)
         var settings = ZoomSettings()
         settings.segments = result
@@ -333,8 +390,8 @@ final class RenderExportTests: XCTestCase {
 
         var voice = VoiceSettings()
         XCTAssertEqual(voice.engine, .voicevox)
-        XCTAssertEqual(voice.voicevoxSpeaker, 46)
-        XCTAssertEqual(voice.terms.credit, "VOICEVOX:小夜/SAYO")
+        XCTAssertEqual(voice.voicevoxSpeaker, 48)
+        XCTAssertEqual(voice.terms.credit, "VOICEVOX:ナースロボ＿タイプＴ")
         XCTAssertEqual(voice.terms.level, .creditRequired)
         XCTAssertFalse(voice.usesCharacterVoice)
 
@@ -475,11 +532,11 @@ final class RenderExportTests: XCTestCase {
         manifest.voice.mode = .character
         manifest.voice.clips = [VoiceClip(captionID: UUID(), file: "a.wav", duration: 1, text: "a", signature: manifest.voice.signature)]
         XCTAssertNil(manifest.creditText)
-        XCTAssertEqual(manifest.automaticCreditText, "VOICEVOX:小夜/SAYO")
+        XCTAssertEqual(manifest.automaticCreditText, "VOICEVOX:ナースロボ＿タイプＴ")
 
         // トグルを入れると入る
         manifest.credit.enabled = true
-        XCTAssertEqual(manifest.creditText, "VOICEVOX:小夜/SAYO")
+        XCTAssertEqual(manifest.creditText, "VOICEVOX:ナースロボ＿タイプＴ")
 
         // クレジットが要らない声では入らない。自分で文面を書けば入る
         manifest.voice.engine = .qwen

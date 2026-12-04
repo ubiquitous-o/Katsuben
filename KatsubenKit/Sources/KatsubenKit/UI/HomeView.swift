@@ -142,58 +142,27 @@ struct HomeView: View {
                     .scaleEffect(x: -1, y: 1)
             }
 
-            Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
-                GridRow {
-                    Text(L("マイク", "Microphone")).foregroundStyle(.secondary)
-                    Picker("", selection: $model.micID) {
-                        Text(L("なし", "None")).tag("")
-                        ForEach(model.microphones) { Text($0.name).tag($0.id) }
-                    }
-                    .labelsHidden()
-                    .frame(width: 220)
-                    Toggle(L("システム音声を収録", "Record System Audio"), isOn: $model.systemAudio)
+            RecordingOptionsGrid(
+                micID: $model.micID,
+                cameraID: $model.cameraID,
+                keyMode: $model.keyMode,
+                fps: $model.fps,
+                systemAudio: $model.systemAudio,
+                showsCursor: $model.showsCursor,
+                microphones: model.microphones,
+                cameras: model.cameras,
+                needsInputPermission: model.keyMode != .none && !model.inputGranted,
+                requestInputPermission: {
+                    Permissions.requestInputMonitoring()
+                    Permissions.openSettings(.input)
                 }
-                GridRow {
-                    Text(L("カメラ", "Camera")).foregroundStyle(.secondary)
-                    Picker("", selection: $model.cameraID) {
-                        Text(L("なし", "None")).tag("")
-                        ForEach(model.cameras) { Text($0.name).tag($0.id) }
-                    }
-                    .labelsHidden()
-                    .frame(width: 220)
-                    Toggle(L("カーソルを表示", "Show Cursor"), isOn: $model.showsCursor)
-                }
-                GridRow {
-                    Text(L("キー入力", "Keystrokes")).foregroundStyle(.secondary)
-                    Picker("", selection: $model.keyMode) {
-                        ForEach(KeyRecordMode.allCases, id: \.self) { Text($0.label).tag($0) }
-                    }
-                    .labelsHidden()
-                    .frame(width: 220)
-                    .help(L("「すべてのキー」では、入力した文字も記録され、動画に表示されます。パスワードなどを入力する録画では「ショートカットのみ」を選択してください", "All Keys also records typed text and shows it in the video. Choose Shortcuts Only when you will type passwords or other sensitive text"))
-                    if model.keyMode != .none, !model.inputGranted {
-                        Button {
-                            Permissions.requestInputMonitoring()
-                            Permissions.openSettings(.input)
-                        } label: {
-                            Label(L("入力監視の許可が必要です", "Input Monitoring Required"), systemImage: "exclamationmark.triangle.fill")
-                        }
-                        .help(L("許可がない場合、キー入力は記録されません（マウス操作は記録されます）", "Without this permission, keystrokes are not recorded (mouse activity is still recorded)"))
-                    } else {
-                        Picker("", selection: $model.fps) {
-                            Text("60 fps").tag(60)
-                            Text("30 fps").tag(30)
-                        }
-                        .labelsHidden()
-                        .fixedSize()
-                    }
-                }
-            }
+            )
 
             Spacer()
 
             Button {
                 Task { await model.start() }
+
             } label: {
                 Label(L("録画を開始", "Start Recording"), systemImage: "record.circle")
                     .font(.title3.bold())
@@ -206,6 +175,69 @@ struct HomeView: View {
             .keyboardShortcut(.defaultAction)
         }
         .padding(18)
+    }
+}
+
+/// 収録の設定。左の列は項目名、中の列は同じ幅のプルダウン、右の列はそのほかの設定
+struct RecordingOptionsGrid: View {
+    @Binding var micID: String
+    @Binding var cameraID: String
+    @Binding var keyMode: KeyRecordMode
+    @Binding var fps: Int
+    @Binding var systemAudio: Bool
+    @Binding var showsCursor: Bool
+    let microphones: [CaptureDevice]
+    let cameras: [CaptureDevice]
+    /// キー入力を記録する設定なのに、入力監視の許可が無い
+    let needsInputPermission: Bool
+    let requestInputPermission: () -> Void
+
+    /// プルダウンの幅。3 つとも同じにする
+    static let pickerWidth: CGFloat = 220
+
+    var body: some View {
+        Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
+            GridRow {
+                name(L("マイク", "Microphone"))
+                devicePicker(L("マイク", "Microphone"), selection: $micID, devices: microphones)
+                Toggle(L("システム音声を収録", "Record System Audio"), isOn: $systemAudio)
+                    .padding(.leading, 8)
+            }
+            GridRow {
+                name(L("カメラ", "Camera"))
+                devicePicker(L("カメラ", "Camera"), selection: $cameraID, devices: cameras)
+                Toggle(L("カーソルを表示", "Show Cursor"), isOn: $showsCursor)
+                    .padding(.leading, 8)
+            }
+            GridRow {
+                name(L("キー入力", "Keystrokes"))
+                PopUpPicker(label: L("キー入力", "Keystrokes"), selection: $keyMode, items: KeyRecordMode.allCases.map { ($0, $0.label) })
+                    .frame(width: Self.pickerWidth)
+                    .help(L("「すべてのキー」では、入力した文字も記録され、動画に表示されます。パスワードなどを入力する録画では「ショートカットのみ」を選択してください", "All Keys also records typed text and shows it in the video. Choose Shortcuts Only when you will type passwords or other sensitive text"))
+                Group {
+                    if needsInputPermission {
+                        Button(action: requestInputPermission) {
+                            Label(L("入力監視の許可が必要です", "Input Monitoring Required"), systemImage: "exclamationmark.triangle.fill")
+                        }
+                        .help(L("許可がない場合、キー入力は記録されません（マウス操作は記録されます）", "Without this permission, keystrokes are not recorded (mouse activity is still recorded)"))
+                    } else {
+                        PopUpPicker(label: L("フレームレート", "Frame Rate"), selection: $fps, items: [(60, "60 fps"), (30, "30 fps")])
+                            .fixedSize()
+                    }
+                }
+                .padding(.leading, 8)
+            }
+        }
+    }
+
+    /// 項目名。右端をそろえて、プルダウンに寄せる
+    private func name(_ text: String) -> some View {
+        Text(text).foregroundStyle(.secondary).gridColumnAlignment(.trailing)
+    }
+
+    private func devicePicker(_ label: String, selection: Binding<String>, devices: [CaptureDevice]) -> some View {
+        PopUpPicker(label: label, selection: selection, items: [("", L("なし", "None"))] + devices.map { ($0.id, $0.name) })
+            .frame(width: Self.pickerWidth)
     }
 }
 

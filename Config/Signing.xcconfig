@@ -4,5 +4,7 @@ CODE_SIGN_IDENTITY = -
 CODE_SIGN_STYLE = Manual
 
 // この Mac だけの設定があれば、上の値を上書きする。
-// Config/Local.xcconfig は git に入れない（README の「許可」の節を見て）。
+// Config/Local.xcconfig は git に入れない。
+// たとえば CODE_SIGN_IDENTITY に自己署名の証明書の名前を書くと、
+// ビルドし直しても macOS が同じアプリと見なすので、画面収録などの許可が残る。
 #include? "Local.xcconfig"
