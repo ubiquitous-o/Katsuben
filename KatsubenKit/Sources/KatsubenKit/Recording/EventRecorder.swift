@@ -33,10 +33,12 @@ final class EventRecorder {
     private var tap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
     private var fallbackMonitor: Any?
+    private var magnifyMonitor: Any?
 
     private var mouse: [MouseSample] = []
     private var clicks: [ClickEvent] = []
     private var keys: [KeyEvent] = []
+    private var scrolls: [ScrollEvent] = []
     private var lastMoveTime: Double = 0
 
     /// 入力監視の権限があり、キーも取れる状態か
@@ -45,7 +47,7 @@ final class EventRecorder {
     func start() {
         let types: [CGEventType] = [
             .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged,
-            .leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown,
+            .leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown, .scrollWheel,
         ]
         let mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << CGEventMask($1.rawValue)) }
         let refcon = Unmanaged.passUnretained(self).toOpaque()
@@ -64,10 +66,14 @@ final class EventRecorder {
             hasFullAccess = false
             fallbackMonitor = NSEvent.addGlobalMonitorForEvents(matching: [
                 .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged,
-                .leftMouseDown, .rightMouseDown, .otherMouseDown,
+                .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel,
             ]) { [weak self] event in
                 self?.handleFallback(event)
             }
+        }
+        // ピンチ（トラックパッドの拡大・縮小）はイベントタップでは取れないので、別に見張る
+        magnifyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .magnify) { [weak self] event in
+            self?.handleFallback(event)
         }
     }
 
@@ -81,6 +87,8 @@ final class EventRecorder {
         runLoopSource = nil
         if let fallbackMonitor { NSEvent.removeMonitor(fallbackMonitor) }
         fallbackMonitor = nil
+        if let magnifyMonitor { NSEvent.removeMonitor(magnifyMonitor) }
+        magnifyMonitor = nil
     }
 
     /// origin（先頭フレームのホスト時刻・秒）からの相対時刻に直して返す
@@ -92,7 +100,17 @@ final class EventRecorder {
         if let before = mouse.last(where: { $0.t - origin < 0 }) {
             out.mouse.insert(MouseSample(t: 0, x: before.x, y: before.y), at: 0)
         }
-        out.clicks = clicks.map { ClickEvent(t: $0.t - origin, x: $0.x, y: $0.y, button: $0.button) }.filter { inRange($0.t) }
+        out.clicks = clicks.map { click in
+            var click = click
+            click.t -= origin
+            return click
+        }.filter { inRange($0.t) }
+        out.scrolls = scrolls.map { scroll in
+            var scroll = scroll
+            scroll.t -= origin
+            scroll.end = min(scroll.end - origin, duration)
+            return scroll
+        }.filter { inRange($0.t) }
         out.keys = keys.map { KeyEvent(t: $0.t - origin, key: $0.key, modifiers: $0.modifiers, special: $0.special) }.filter { inRange($0.t) }
         return out
     }
@@ -110,12 +128,44 @@ final class EventRecorder {
         mouse.append(MouseSample(t: time, x: n.x, y: n.y))
     }
 
-    private func recordClick(at p: CGPoint, time: Double, button: Int) {
+    private func recordClick(at p: CGPoint, time: Double, button: Int, count: Int, modifiers: [String]) {
         guard let n = normalized(p) else { return }
         mouse.append(MouseSample(t: time, x: n.x, y: n.y))
         lastMoveTime = time
         guard n.x >= 0, n.x <= 1, n.y >= 0, n.y <= 1 else { return }
-        clicks.append(ClickEvent(t: time, x: n.x, y: n.y, button: button))
+        clicks.append(ClickEvent(t: time, x: n.x, y: n.y, button: button, count: max(1, count), modifiers: modifiers))
+    }
+
+    /// スクロール・ピンチ。続けて動かしているあいだは 1 つにまとめる。向きや修飾キーが変わったら、別のものにする
+    private func recordScroll(at p: CGPoint, time: Double, dx: Double, dy: Double, modifiers: [String], kind: ScrollEvent.Kind) {
+        guard dx != 0 || dy != 0, let n = normalized(p), n.x >= 0, n.x <= 1, n.y >= 0, n.y <= 1 else { return }
+        if var last = scrolls.last, last.kind == kind, time - last.end < 0.4, last.modifiers == modifiers,
+           ScrollEvent.direction(dx: last.dx, dy: last.dy) == ScrollEvent.direction(dx: dx, dy: dy) {
+            last.end = time
+            last.dx += dx
+            last.dy += dy
+            scrolls[scrolls.count - 1] = last
+        } else {
+            scrolls.append(ScrollEvent(t: time, end: time, x: n.x, y: n.y, dx: dx, dy: dy, modifiers: modifiers, kind: kind))
+        }
+    }
+
+    private static func modifiers(_ flags: CGEventFlags) -> [String] {
+        var modifiers: [String] = []
+        if flags.contains(.maskControl) { modifiers.append("⌃") }
+        if flags.contains(.maskAlternate) { modifiers.append("⌥") }
+        if flags.contains(.maskShift) { modifiers.append("⇧") }
+        if flags.contains(.maskCommand) { modifiers.append("⌘") }
+        return modifiers
+    }
+
+    private static func modifiers(_ flags: NSEvent.ModifierFlags) -> [String] {
+        var modifiers: [String] = []
+        if flags.contains(.control) { modifiers.append("⌃") }
+        if flags.contains(.option) { modifiers.append("⌥") }
+        if flags.contains(.shift) { modifiers.append("⇧") }
+        if flags.contains(.command) { modifiers.append("⌘") }
+        return modifiers
     }
 
     fileprivate func handle(type: CGEventType, event: CGEvent) {
@@ -127,12 +177,19 @@ final class EventRecorder {
         switch type {
         case .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged:
             recordMove(at: event.location, time: time)
-        case .leftMouseDown:
-            recordClick(at: event.location, time: time, button: 0)
-        case .rightMouseDown:
-            recordClick(at: event.location, time: time, button: 1)
-        case .otherMouseDown:
-            recordClick(at: event.location, time: time, button: 2)
+        case .leftMouseDown, .rightMouseDown, .otherMouseDown:
+            let button = type == .leftMouseDown ? 0 : (type == .rightMouseDown ? 1 : max(2, Int(event.getIntegerValueField(.mouseEventButtonNumber))))
+            let count = Int(event.getIntegerValueField(.mouseEventClickState))
+            recordClick(at: event.location, time: time, button: button, count: count, modifiers: Self.modifiers(event.flags))
+        case .scrollWheel:
+            // トラックパッドや高精度のホイールはポイント単位、ふつうのホイールは行単位で届く
+            var dy = event.getDoubleValueField(.scrollWheelEventPointDeltaAxis1)
+            var dx = event.getDoubleValueField(.scrollWheelEventPointDeltaAxis2)
+            if dx == 0, dy == 0 {
+                dy = Double(event.getIntegerValueField(.scrollWheelEventDeltaAxis1)) * 10
+                dx = Double(event.getIntegerValueField(.scrollWheelEventDeltaAxis2)) * 10
+            }
+            recordScroll(at: event.location, time: time, dx: dx, dy: dy, modifiers: Self.modifiers(event.flags), kind: .scroll)
         case .keyDown:
             recordKey(event, time: time)
         default:
@@ -146,10 +203,13 @@ final class EventRecorder {
         let loc = NSEvent.mouseLocation
         let p = CGPoint(x: loc.x, y: primaryHeight - loc.y)
         let time = event.timestamp
+        let modifiers = Self.modifiers(event.modifierFlags)
         switch event.type {
-        case .leftMouseDown: recordClick(at: p, time: time, button: 0)
-        case .rightMouseDown: recordClick(at: p, time: time, button: 1)
-        case .otherMouseDown: recordClick(at: p, time: time, button: 2)
+        case .leftMouseDown: recordClick(at: p, time: time, button: 0, count: event.clickCount, modifiers: modifiers)
+        case .rightMouseDown: recordClick(at: p, time: time, button: 1, count: event.clickCount, modifiers: modifiers)
+        case .otherMouseDown: recordClick(at: p, time: time, button: max(2, event.buttonNumber), count: event.clickCount, modifiers: modifiers)
+        case .scrollWheel: recordScroll(at: p, time: time, dx: event.scrollingDeltaX, dy: event.scrollingDeltaY, modifiers: modifiers, kind: .scroll)
+        case .magnify: recordScroll(at: p, time: time, dx: 0, dy: event.magnification, modifiers: modifiers, kind: .pinch)
         default: recordMove(at: p, time: time)
         }
     }
@@ -158,12 +218,7 @@ final class EventRecorder {
         guard keyMode != .none else { return }
         guard event.getIntegerValueField(.keyboardEventAutorepeat) == 0 else { return }
         guard let (label, special) = Self.keyLabel(for: event) else { return }
-        var modifiers: [String] = []
-        let flags = event.flags
-        if flags.contains(.maskControl) { modifiers.append("⌃") }
-        if flags.contains(.maskAlternate) { modifiers.append("⌥") }
-        if flags.contains(.maskShift) { modifiers.append("⇧") }
-        if flags.contains(.maskCommand) { modifiers.append("⌘") }
+        let modifiers = Self.modifiers(event.flags)
         let key = KeyEvent(t: time, key: label, modifiers: modifiers, special: special)
         if keyMode == .shortcuts, !key.isShortcut { return }
         keys.append(key)

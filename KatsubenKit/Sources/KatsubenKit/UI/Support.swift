@@ -45,6 +45,9 @@ struct SliderRow: View {
     }
 }
 
+/// 再生速度の表示（×0.5、×2 など）
+func rateLabel(_ rate: Double) -> String { String(format: "×%g", rate) }
+
 func percent(_ v: Double) -> String { "\(Int((v * 100).rounded()))%" }
 
 /// カメラのライブプレビュー

@@ -26,11 +26,10 @@ final class UISnapshotTests: XCTestCase {
         manifest.camera.shape = .cutout
         manifest.captions.segments = [CaptionSegment(start: 1, end: 3, text: "Katsuben")]
         manifest.zoom.segments = [ZoomSegment(start: 5, end: 8, scale: 2, centerX: 0.5, centerY: 0.5, auto: false)]
-        // 4 と 8 で分割、8〜11 を削除、13〜15 を速度変更
-        manifest.edits.split(at: 4)
-        manifest.edits.split(at: 8)
-        manifest.edits.add(TimeEdit(start: 8, end: 11, kind: .cut))
-        manifest.edits.add(TimeEdit(start: 13, end: 15, kind: .speed, rate: 4))
+        // 4・8・11・13・15 で分割、8〜11 を削除（空白になる）、13〜15 を 4 倍速
+        for t in [4.0, 8.0, 11.0, 13.0, 15.0] { XCTAssertTrue(manifest.splitTimeline(at: t)) }
+        XCTAssertTrue(manifest.deleteTimelineItem(try XCTUnwrap(manifest.timelineItem(at: 9)).item.id))
+        manifest.setTimelineRate(4, for: try XCTUnwrap(manifest.timelineItem(at: 14)).item.id)
         let project = Project(url: dir, manifest: manifest, events: RecordedEvents())
 
         let before = LanguageSettings.current
@@ -40,8 +39,9 @@ final class UISnapshotTests: XCTestCase {
             LanguageSettings.shared.override(language)
             let model = EditorModel(project: project)
             // 4〜8 のクリップを選択した状態
-            model.selectClip(at: 5)
-            XCTAssertEqual(model.selection, 4...8)
+            model.selectItem(at: 5)
+            XCTAssertEqual(model.selectedItem?.sourceStart, 4)
+            XCTAssertEqual(model.selectedItem?.sourceEnd, 8)
 
             let editor = EditorView(model: model)
                 .environmentObject(AppModel.shared)
@@ -57,6 +57,9 @@ final class UISnapshotTests: XCTestCase {
             .frame(width: 990, height: 900)
             try snapshot(strip, size: CGSize(width: 990, height: 900), to: out.appendingPathComponent("ui-inspector-a-\(language.rawValue).png"))
 
+            // 字幕を選択した状態（字幕タブに、選択中の字幕の欄が出る）
+            model.selectCaption(manifest.captions.segments[0].id)
+            XCTAssertNil(model.selectedItem)
             let tabs2: [InspectorView.Tab] = [.captions, .voice]
             let strip2 = HStack(alignment: .top, spacing: 0) {
                 ForEach(tabs2, id: \.self) { tab in

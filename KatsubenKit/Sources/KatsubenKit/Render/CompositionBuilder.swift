@@ -28,9 +28,8 @@ public enum CompositionBuilder {
     }
 
     /// 素材ファイルを時間軸にならべる。時刻の基準は画面映像の先頭。
-    /// applyEdits が true なら、トリム・カット・早送りを実際に反映した時間軸にする（書き出し用）。
-    /// false なら元の録画の時間のまま（編集画面用。カットした場所も見られる）
-    public static func build(project: Project, box: RenderStateBox, canvas: CGSize, fps: Int, applyEdits: Bool = false) async throws -> BuiltComposition {
+    /// 映像トラックの編集（分割・削除・空白・速度）を反映した時間軸になる。プレビューも書き出しも同じ
+    public static func build(project: Project, box: RenderStateBox, canvas: CGSize, fps: Int) async throws -> BuiltComposition {
         let manifest = project.manifest
         let composition = AVMutableComposition()
 
@@ -133,35 +132,47 @@ public enum CompositionBuilder {
             cameraTrackID = track.trackID
         }
 
-        // トリム・カット・早送りを時間軸に反映する。後ろから順に削る・縮めるので、手前の時刻はずれない
-        var outputDuration = duration
+        // 映像トラックの並び（クリップと空白）を時間軸に反映する。
+        // 後ろから順に削る・空ける・縮めるので、手前の時刻はずれない
+        let items = manifest.timeline
+        var cursor = max(duration.seconds, composition.duration.seconds)
+        var pendingGap = 0.0
+        for item in items.reversed() {
+            guard item.isClip else {
+                pendingGap += item.duration
+                continue
+            }
+            let clipEnd = min(item.sourceEnd, cursor)
+            if cursor - clipEnd > 1e-4 {
+                composition.removeTimeRange(CMTimeRange(start: time(clipEnd), end: time(cursor)))
+            }
+            if pendingGap > 1e-4 {
+                composition.insertEmptyTimeRange(CMTimeRange(start: time(clipEnd), duration: time(pendingGap)))
+                pendingGap = 0
+            }
+            if item.rate != 1, clipEnd - item.sourceStart > 1e-4 {
+                composition.scaleTimeRange(
+                    CMTimeRange(start: time(item.sourceStart), end: time(clipEnd)),
+                    toDuration: time((clipEnd - item.sourceStart) / max(item.rate, 0.01))
+                )
+            }
+            cursor = max(0, min(item.sourceStart, cursor))
+        }
+        if cursor > 1e-4 {
+            composition.removeTimeRange(CMTimeRange(start: .zero, end: time(cursor)))
+        }
+        if pendingGap > 1e-4 {
+            composition.insertEmptyTimeRange(CMTimeRange(start: .zero, duration: time(pendingGap)))
+        }
+        let map = manifest.timeMap
+        let outputDuration = composition.duration
+        // 速度を変えたクリップは音を消す。隣り合う区間は 1 つにまとめる
         var muted: [(start: Double, end: Double)] = []
-        if applyEdits {
-            let map = manifest.timeMap
-            var cursor = max(duration.seconds, composition.duration.seconds)
-            for piece in map.pieces.reversed() {
-                if cursor - piece.sourceEnd > 1e-4 {
-                    composition.removeTimeRange(CMTimeRange(start: time(piece.sourceEnd), end: time(cursor)))
-                }
-                if piece.rate != 1 {
-                    composition.scaleTimeRange(
-                        CMTimeRange(start: time(piece.sourceStart), end: time(piece.sourceEnd)),
-                        toDuration: time((piece.sourceEnd - piece.sourceStart) / piece.rate)
-                    )
-                }
-                cursor = piece.sourceStart
-            }
-            if cursor > 1e-4 {
-                composition.removeTimeRange(CMTimeRange(start: .zero, end: time(cursor)))
-            }
-            outputDuration = composition.duration
-            // 早送りの間は音を消す。隣り合う区間は 1 つにまとめる
-            for piece in map.pieces where piece.rate != 1 {
-                if let last = muted.last, piece.outputStart - last.end < 0.001 {
-                    muted[muted.count - 1].end = piece.outputEnd
-                } else {
-                    muted.append((piece.outputStart, piece.outputEnd))
-                }
+        for piece in map.pieces where piece.rate != 1 {
+            if let last = muted.last, piece.outputStart - last.end < 0.001 {
+                muted[muted.count - 1].end = piece.outputEnd
+            } else {
+                muted.append((piece.outputStart, piece.outputEnd))
             }
         }
 
@@ -178,7 +189,7 @@ public enum CompositionBuilder {
 
         let instruction = KatsubenInstruction(
             timeRange: CMTimeRange(start: .zero, duration: outputDuration),
-            screenTrackID: screenTrack.trackID, cameraTrackID: cameraTrackID, box: box, usesOutputTime: applyEdits
+            screenTrackID: screenTrack.trackID, cameraTrackID: cameraTrackID, box: box
         )
         let video = AVMutableVideoComposition()
         video.customVideoCompositorClass = KatsubenCompositor.self

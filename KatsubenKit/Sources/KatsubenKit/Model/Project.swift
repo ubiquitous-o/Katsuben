@@ -140,6 +140,10 @@ public struct KeyOverlaySettings: Codable, Equatable, Sendable {
     public var size: Double = 0.035
     /// 表示し続ける秒数
     public var hold: Double = 1.4
+    /// マウス操作（クリックの種類・スクロール・ピンチ）も表示するか。以前のプロジェクトには無い（表示する）
+    public var showMouse: Bool?
+
+    public var showsMouse: Bool { showMouse ?? true }
 
     public init() {}
 }
@@ -190,8 +194,42 @@ public struct CameraSettings: Codable, Equatable, Sendable {
     /// 切り抜きで、人物がふだん映っている範囲。位置と大きさの基準にする。
     /// nil のあいだは映像の枠全体が基準（編集画面が録画を調べて入れる）
     public var personBox: PersonBox?
+    /// 図形ワイプ（円形・角丸・四角形）で、人物の後ろに映すもの。nil はカメラ映像そのまま
+    public var backdrop: CameraBackdrop?
+    /// 背景に使う画像のファイル名（プロジェクトのフォルダの中）
+    public var backdropFile: String?
+    /// 画像を選び直したときに変わる値。同じファイル名でも、中身が変わったことがわかるようにする
+    public var backdropStamp: Double?
+    /// 背景のぼかしの強さ（0...1）。nil または 0 は、ぼかさない
+    public var backdropBlur: Double?
 
     public init() {}
+
+    public var backdropKind: CameraBackdrop { backdrop ?? .original }
+    public var backdropBlurAmount: Double { min(max(backdropBlur ?? 0, 0), 1) }
+}
+
+/// 図形ワイプで、人物の後ろに映すもの
+public enum CameraBackdrop: String, Codable, CaseIterable, Sendable {
+    /// カメラに映っている背景そのまま
+    case original
+    /// 選んだ画像に差し替える
+    case image
+
+    public var label: String {
+        switch self {
+        case .original: L("カメラ映像", "Camera")
+        case .image: L("画像", "Image")
+        }
+    }
+}
+
+public extension ProjectManifest {
+    /// ワイプの背景に使う画像の場所。使わない、またはフォルダの外を指す名前なら nil
+    func cameraBackdropURL(in directory: URL) -> URL? {
+        guard camera.backdropKind == .image, let file = camera.backdropFile, Project.isContained(file, in: directory) else { return nil }
+        return directory.appendingPathComponent(file)
+    }
 }
 
 // MARK: - ズーム
@@ -320,8 +358,8 @@ public struct VoiceSettings: Codable, Equatable, Sendable {
     public var mode: VoiceMode = .original
     public var engine: VoiceEngineKind = .voicevox
     public var voicevoxURL: String = "http://127.0.0.1:50021"
-    public var voicevoxSpeaker: Int = 3
-    public var voicevoxSpeakerName: String = "ずんだもん（ノーマル）"
+    public var voicevoxSpeaker: Int = 46
+    public var voicevoxSpeakerName: String = "小夜/SAYO（ノーマル）"
     public var qwenSpeaker: String = "ono-anna"
     public var speed: Double = 1.0
     public var volume: Double = 1.0
@@ -384,129 +422,7 @@ public struct CreditSettings: Codable, Equatable, Sendable {
     }
 }
 
-// MARK: - トリム / 書き出し
-
-public struct TrimSettings: Codable, Equatable, Sendable {
-    public var start: Double = 0
-    /// nil = 最後まで
-    public var end: Double?
-
-    public init() {}
-}
-
-/// 時間の編集の種類
-public enum TimeEditKind: String, Codable, Sendable {
-    /// その区間を取り除く
-    case cut
-    /// その区間を rate 倍の速さにする（音は消す）
-    case speed
-}
-
-/// カット・早送りする区間 1 つ。時刻は元の録画の時刻
-public struct TimeEdit: Codable, Equatable, Identifiable, Sendable {
-    public var id = UUID()
-    public var start: Double
-    public var end: Double
-    public var kind: TimeEditKind
-    /// 早送りの倍率。カットでは使わない
-    public var rate: Double
-
-    public init(start: Double, end: Double, kind: TimeEditKind, rate: Double = 4) {
-        self.start = start
-        self.end = end
-        self.kind = kind
-        self.rate = rate
-    }
-
-    public var label: String { kind == .cut ? L("削除", "Deleted") : "×\(Int(rate))" }
-}
-
-public struct EditSettings: Codable, Equatable, Sendable {
-    /// 重ならない区間。開始時刻の順
-    public var ranges: [TimeEdit] = []
-    /// レーザーツールで入れた分割位置（元の録画の時刻、昇順）。
-    /// クリップの境目になるだけで、書き出しの内容は変わらない
-    public var splits: [Double] = []
-
-    public static let minimumLength = 0.1
-    public static let rates: [Double] = [2, 4, 8, 16]
-
-    public init() {}
-
-    /// 分割位置が無い古いプロジェクトも読める
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        ranges = try c.decodeIfPresent([TimeEdit].self, forKey: .ranges) ?? []
-        splits = try c.decodeIfPresent([Double].self, forKey: .splits) ?? []
-    }
-
-    /// 分割する。削除・速度変更の区間の中なら、その区間を 2 つに分ける。
-    /// すでにある境目に近すぎるときは何もしない（false を返す）
-    @discardableResult
-    public mutating func split(at t: Double) -> Bool {
-        let near = splits + ranges.flatMap { [$0.start, $0.end] }
-        guard !near.contains(where: { abs($0 - t) < Self.minimumLength }) else { return false }
-        if let index = ranges.firstIndex(where: { $0.start < t && t < $0.end }) {
-            var right = ranges[index]
-            right.id = UUID()
-            right.start = t
-            ranges[index].end = t
-            ranges.insert(right, at: index + 1)
-        } else {
-            splits.append(t)
-            splits.sort()
-        }
-        return true
-    }
-
-    /// start〜end（トリムの範囲）の中で、時刻 t を含むクリップ。
-    /// クリップは、分割位置と、削除・速度変更の区間の端で区切られる。
-    /// 削除・速度変更の区間そのものなら editID が入る
-    public func clip(at t: Double, start: Double, end: Double) -> (range: ClosedRange<Double>, editID: UUID?)? {
-        guard end > start, t >= start, t <= end else { return nil }
-        if let edit = ranges.first(where: { $0.start <= t && t < $0.end }) {
-            let low = max(start, edit.start), high = min(end, edit.end)
-            return high > low ? (low...high, edit.id) : nil
-        }
-        let bounds = (splits + ranges.flatMap { [$0.start, $0.end] }).filter { $0 > start && $0 < end }
-        let low = bounds.filter { $0 <= t }.max() ?? start
-        let high = bounds.filter { $0 > t }.min() ?? end
-        return high > low ? (low...high, nil) : nil
-    }
-
-    /// 画面に出す分割位置。削除・速度変更の区間の中や端にあるものは、区間の表示で足りるので除く
-    public func visibleSplits(start: Double, end: Double) -> [Double] {
-        splits.filter { s in
-            s > start && s < end && !ranges.contains { $0.start - 1e-6 <= s && s <= $0.end + 1e-6 }
-        }
-    }
-
-    /// 区間を足す。重なる既存の区間は、新しい区間のぶんだけ削る（またぐものは 2 つに分かれる）
-    public mutating func add(_ edit: TimeEdit) {
-        var result: [TimeEdit] = []
-        for old in ranges {
-            if old.end <= edit.start || old.start >= edit.end {
-                result.append(old)
-                continue
-            }
-            if edit.start - old.start >= Self.minimumLength {
-                var left = old
-                left.end = edit.start
-                result.append(left)
-            }
-            if old.end - edit.end >= Self.minimumLength {
-                var right = old
-                right.id = UUID()
-                right.start = edit.end
-                result.append(right)
-            }
-        }
-        result.append(edit)
-        ranges = result.sorted { $0.start < $1.start }
-        // 新しい区間の内側にあった分割位置は、もう境目ではない
-        splits.removeAll { $0 > edit.start + 1e-6 && $0 < edit.end - 1e-6 }
-    }
-}
+// MARK: - 書き出し（映像トラックの編集は Timeline.swift）
 
 public enum ExportCodec: String, Codable, CaseIterable, Sendable {
     case h264, hevc
@@ -579,14 +495,18 @@ public struct ProjectManifest: Codable, Equatable, Sendable {
     public var audio = AudioSettings()
     public var voice = VoiceSettings()
     public var credit = CreditSettings()
-    public var trim = TrimSettings()
     public var edits = EditSettings()
     public var export = ExportSettings()
 
     public init() {}
 
     enum CodingKeys: String, CodingKey {
-        case version, name, createdAt, media, canvas, cursor, keys, camera, zoom, captions, audio, voice, credit, trim, edits, export
+        case version, name, createdAt, media, canvas, cursor, keys, camera, zoom, captions, audio, voice, credit, edits, export
+    }
+
+    /// 以前の形式にだけあった節
+    private enum LegacyKeys: String, CodingKey {
+        case trim
     }
 
     /// 項目が増減しても古いプロジェクトを開けるよう、読めなかった節は既定値にする
@@ -605,16 +525,15 @@ public struct ProjectManifest: Codable, Equatable, Sendable {
         audio = (try? c.decode(AudioSettings.self, forKey: .audio)) ?? .init()
         voice = (try? c.decode(VoiceSettings.self, forKey: .voice)) ?? .init()
         credit = (try? c.decode(CreditSettings.self, forKey: .credit)) ?? .init()
-        trim = (try? c.decode(TrimSettings.self, forKey: .trim)) ?? .init()
         edits = (try? c.decode(EditSettings.self, forKey: .edits)) ?? .init()
+        if edits.items.isEmpty {
+            // 以前の形式（トリム、カット・早送りの区間、分割位置）をクリップの並びに直す
+            let legacy = (try? c.decode(LegacyEdits.self, forKey: .edits)) ?? LegacyEdits()
+            let trim = try? decoder.container(keyedBy: LegacyKeys.self).decode(LegacyEdits.Trim.self, forKey: .trim)
+            edits.items = legacy.items(trim: trim, duration: media.duration)
+        }
         export = (try? c.decode(ExportSettings.self, forKey: .export)) ?? .init()
     }
-
-    public var trimStart: Double { min(max(0, trim.start), max(0, media.duration - 0.1)) }
-    public var trimEnd: Double { min(media.duration, max(trimStart + 0.1, trim.end ?? media.duration)) }
-
-    /// トリム・カット・早送りを反映した時間の対応
-    public var timeMap: TimeMap { TimeMap(start: trimStart, end: trimEnd, edits: edits.ranges) }
 
     /// 書き出し / プレビューのキャンバスサイズ（偶数ピクセル）
     public func canvasSize(shortSide requested: Int? = nil) -> CGSize {

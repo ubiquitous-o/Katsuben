@@ -21,7 +21,7 @@ The Japanese README is the source of truth. This file is a translation of it.
 ### Recording
 
 - Record an entire display or a single window
-- Capture system audio, microphone, camera, mouse activity, and keystrokes at the same time
+- Capture system audio, microphone, camera, mouse activity (movement, kinds of clicks, scrolling), and keystrokes at the same time
 - Choose which keystrokes to record: All Keys, Shortcuts Only, or Off (the default is All Keys; the setting is kept across launches)
 
 > [!WARNING]
@@ -32,13 +32,13 @@ The Japanese README is the source of truth. This file is a translation of it.
 | Item | Description |
 |---|---|
 | Canvas | Aspect ratio, padding, corner radius, shadow, solid or gradient background |
-| Zoom | Added automatically where the cursor dwells. Zooms can also be added, moved, and deleted manually |
-| Input overlays | Click effect, cursor highlight, keystroke display |
-| Camera overlay | A shape (circle, rounded, square) or a person cutout with the background removed, processed on the Mac. Position, size, margin, and outline are adjustable |
-| Captions | Transcription with Whisper, processed on the Mac. Text editing and SRT export |
+| Zoom | Added automatically where the cursor dwells. Zooms can be added, selected, moved, resized, and deleted in the timeline |
+| Input overlays | Click effect, cursor highlight, and display of keystrokes and mouse actions (left, right, and middle click, double click, scrolling) |
+| Camera overlay | A shape (circle, rounded, square) or a person cutout with the background removed, processed on the Mac. For shapes, the background behind the person can be replaced with an image and blurred. Position, size, margin, and outline are adjustable |
+| Captions | Transcription with Whisper, processed on the Mac. Captions can be added, selected, moved, resized, and deleted in the timeline. Text editing and SRT export |
 | Character voice | Synthesizes speech from the caption text and replaces the recorded audio |
-| Trim | Set the start and end of the export range |
-| Split, delete, speed | Split clips, delete them (closing the gap), or speed them up ×2 to ×16 (audio is muted in that segment). All of these can be restored later |
+| Split, delete, speed | Split clips, delete them (leaving a gap), delete gaps (closing them), and set the speed of each clip (×0.5 to ×16; audio is muted unless the speed is ×1) |
+| Undo and redo | Undo (`⌘Z`) and redo (`⇧⌘Z`) edits |
 | Volume | Separate levels for microphone, system audio, and character voice |
 
 For the cutout, Katsuben detects the person area across the whole recording and positions the overlay based on that area. A negative margin places the overlay beyond the edge of the frame.
@@ -49,14 +49,18 @@ Projects are saved automatically in the `.katsuben` format. The default location
 
 | Key | Action |
 |---|---|
-| `V` | Selection Tool. Click a clip to select it, or drag to select a range |
+| `V` | Selection Tool. Click a clip, gap, zoom, or caption to select it |
 | `C` | Razor Tool. Click to split the clip at that point |
-| `Delete` / `Backspace` | Delete the selected clip or range |
+| `Delete` / `Backspace` | Delete the selected item. A clip becomes a gap; a gap is closed |
+| `⌘Z` / `⇧⌘Z` | Undo / Redo |
 | `Space` | Play/Pause |
 | `Esc` | Return to the Selection Tool / clear the selection |
 
-- Deleted segments stay visible in the timeline. Select one and click Restore to bring it back.
-- Right-click a split point to remove the split.
+- Deleting a clip leaves a gap of the same length (black video, no audio). Select the gap and delete it to move the following clips forward.
+- To shorten the export range, split at the boundary of the unwanted part and delete that clip (there is no separate trim feature).
+- To change the speed, select a clip and use Speed in the transport bar.
+- Drag a zoom or caption block to move it, or drag either edge to resize it. Double-click the zoom track or the caption track to add one.
+- Times in the timeline match the times in the exported video.
 - Reordering (moving) clips is not supported.
 
 ### Export

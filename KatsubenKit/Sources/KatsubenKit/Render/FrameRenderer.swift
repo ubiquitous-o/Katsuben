@@ -2,6 +2,7 @@ import CoreGraphics
 import CoreImage
 import CoreImage.CIFilterBuiltins
 import Foundation
+import ImageIO
 
 extension RGBA {
     var ciColor: CIColor {
@@ -70,7 +71,7 @@ final class FrameRenderer {
 
         // カメラのワイプ
         if m.camera.enabled, let camera {
-            output = wipe(camera, settings: m.camera, layout: layout, over: output)
+            output = wipe(camera, settings: m.camera, state: state, layout: layout, over: output)
         }
 
         // 字幕
@@ -235,20 +236,47 @@ final class FrameRenderer {
         )
     }
 
+    /// 人物の領域（赤チャンネルが人物らしさ）を、映像の source の範囲が rect に重なるように置く。
+    /// 領域の境目はあいまいで、そのまま使うと背景がもやのように残る。
+    /// あいまいな部分を切り捨て、輪郭を少し内側へ寄せて、背景の色が残らないようにする
+    private func personMask(of image: CIImage, source: CGRect, into rect: CGRect, unit: CGFloat) -> CIImage? {
+        let segmentation = CIFilter.personSegmentation()
+        segmentation.inputImage = image
+        segmentation.qualityLevel = 1
+        let e = image.extent
+        guard let raw = segmentation.outputImage, !raw.extent.isEmpty, !raw.extent.isInfinite, e.width > 0, e.height > 0 else { return nil }
+        // 領域は映像より粗い。映像の中の範囲を、領域の中の範囲に読み替えて伸ばす
+        let sx = raw.extent.width / e.width
+        let sy = raw.extent.height / e.height
+        let rawSource = CGRect(
+            x: raw.extent.minX + (source.minX - e.minX) * sx, y: raw.extent.minY + (source.minY - e.minY) * sy,
+            width: source.width * sx, height: source.height * sy
+        )
+        // 何度か使う。推論が 1 回で済むように途中結果として持つ
+        let placed = fit(raw.insertingIntermediate(), source: rawSource, into: rect).cropped(to: rect)
+        // 人物らしさが lo より低いところは 0、hi より高いところは 1 にする
+        let lo = 0.5, hi = 0.75
+        let gain = 1 / (hi - lo)
+        let hard = placed
+            .applyingFilter("CIColorMatrix", parameters: [
+                "inputRVector": CIVector(x: gain, y: 0, z: 0, w: 0),
+                "inputBiasVector": CIVector(x: -lo * gain, y: 0, z: 0, w: 0),
+            ])
+            .applyingFilter("CIColorClamp")
+        // 端で削れないよう、外側へ延ばしてから縮める。最後に、ぎざぎざにならない程度にだけなじませる
+        return hard.clampedToExtent()
+            .applyingFilter("CIMorphologyMinimum", parameters: [kCIInputRadiusKey: max(1, unit * 0.0015)])
+            .applyingGaussianBlur(sigma: max(0.6, unit * 0.0007))
+            .cropped(to: rect)
+    }
+
     /// 人物だけを切り抜いたワイプ。背景は消す
     private func cutout(_ camera: CIImage, settings: CameraSettings, layout: FrameLayout, over base: CIImage) -> CIImage {
         let unit = layout.unit
         let rect = Self.cutoutRect(settings: settings, cameraSize: camera.extent.size, unit: unit, canvas: layout.canvas)
         guard !rect.isNull else { return base }
         let image = settings.mirrored ? mirrored(camera) : camera
-
-        // 人物の領域（赤チャンネルが人物らしさ）。映像より粗いので、置く大きさに合わせて伸ばす
-        let segmentation = CIFilter.personSegmentation()
-        segmentation.inputImage = image
-        segmentation.qualityLevel = 1
-        guard let raw = segmentation.outputImage, !raw.extent.isEmpty, !raw.extent.isInfinite else { return base }
-        // 影・ふちどり・本体で 3 回使う。推論が 1 回で済むように途中結果として持つ
-        var mask = fit(raw.insertingIntermediate(), source: raw.extent, into: rect).cropped(to: rect)
+        guard var mask = personMask(of: image, source: image.extent, into: rect, unit: unit) else { return base }
 
         if rect.minY > 0.5 {
             // 下端が宙に浮く位置では、体の切れ目をぼかして消す
@@ -262,25 +290,19 @@ final class FrameRenderer {
             }
         }
 
-        func tinted(_ mask: CIImage, color: RGBA, in area: CGRect) -> CIImage {
-            CIImage(color: color.ciColor).cropped(to: area).applyingFilter("CIBlendWithRedMask", parameters: [
-                kCIInputBackgroundImageKey: CIImage.empty(),
-                kCIInputMaskImageKey: mask,
-            ]).cropped(to: area)
-        }
-
+        // 影は付けない（人物のまわりに、もやのように見えるため）。区切りが要るときは、ふちどりを使う
         var out = base
-        let shadow = tinted(mask, color: RGBA(0, 0, 0, 0.45), in: rect)
-            .applyingGaussianBlur(sigma: unit * 0.012)
-            .transformed(by: CGAffineTransform(translationX: 0, y: -unit * 0.006))
-        out = shadow.composited(over: out)
 
         // ふちどり：人物の領域を太らせて、その色で塗る
         let b = unit * settings.border
         if b >= 0.5 {
             let outer = rect.insetBy(dx: -b, dy: -b)
             let grown = mask.applyingFilter("CIMorphologyMaximum", parameters: [kCIInputRadiusKey: b]).cropped(to: outer)
-            out = tinted(grown, color: settings.borderColor, in: outer).composited(over: out)
+            let outline = CIImage(color: settings.borderColor.ciColor).cropped(to: outer).applyingFilter("CIBlendWithRedMask", parameters: [
+                kCIInputBackgroundImageKey: CIImage.empty(),
+                kCIInputMaskImageKey: grown,
+            ]).cropped(to: outer)
+            out = outline.composited(over: out)
         }
 
         let person = fit(image, source: image.extent, into: rect).cropped(to: rect)
@@ -290,7 +312,53 @@ final class FrameRenderer {
         ])
     }
 
-    private func wipe(_ camera: CIImage, settings: CameraSettings, layout: FrameLayout, over base: CIImage) -> CIImage {
+    /// 図形ワイプの中身。設定によって、人物の後ろを画像に差し替える・ぼかす
+    private func wipeContent(_ image: CIImage, source: CGRect, rect: CGRect, settings: CameraSettings, backdrop: CIImage?, unit: CGFloat) -> CIImage {
+        let placed = fit(image, source: source, into: rect).cropped(to: rect)
+        let replacement = settings.backdropKind == .image ? backdrop : nil
+        let blur = settings.backdropBlurAmount
+        guard replacement != nil || blur > 0.001,
+              let mask = personMask(of: image, source: source, into: rect, unit: unit) else { return placed }
+        var back = placed
+        if let replacement, replacement.extent.width > 0, replacement.extent.height > 0 {
+            // 画像は、縦横比を保ったまま枠を埋める（はみ出す分は切る）
+            let e = replacement.extent
+            let scale = max(rect.width / e.width, rect.height / e.height)
+            let w = rect.width / scale, h = rect.height / scale
+            back = fit(replacement, source: CGRect(x: e.midX - w / 2, y: e.midY - h / 2, width: w, height: h), into: rect).cropped(to: rect)
+        }
+        if blur > 0.001 {
+            back = back.clampedToExtent().applyingGaussianBlur(sigma: rect.width * 0.06 * blur).cropped(to: rect)
+        }
+        return placed.applyingFilter("CIBlendWithRedMask", parameters: [
+            kCIInputBackgroundImageKey: back,
+            kCIInputMaskImageKey: mask,
+        ]).cropped(to: rect)
+    }
+
+    /// ワイプの背景に使う画像。同じ画像を毎フレーム読み直さないように、持っておく
+    private var backdropCache: (url: URL, stamp: Double, image: CIImage?)?
+
+    private func backdropImage(_ state: RenderState) -> CIImage? {
+        guard let url = state.backdropURL else { return nil }
+        let stamp = state.manifest.camera.backdropStamp ?? 0
+        if let cache = backdropCache, cache.url == url, cache.stamp == stamp { return cache.image }
+        var image: CIImage?
+        // 大きな写真でも重くならないよう、縮めて読む
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 1600,
+        ]
+        if let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+           let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
+            image = CIImage(cgImage: cg)
+        }
+        backdropCache = (url, stamp, image)
+        return image
+    }
+
+    private func wipe(_ camera: CIImage, settings: CameraSettings, state: RenderState, layout: FrameLayout, over base: CIImage) -> CIImage {
         if settings.shape == .cutout {
             return cutout(camera, settings: settings, layout: layout, over: base)
         }
@@ -310,7 +378,7 @@ final class FrameRenderer {
             image = mirrored(camera)
             source = CGRect(x: image.extent.midX - side / 2, y: image.extent.midY - side / 2, width: side, height: side)
         }
-        let placed = fit(image, source: source, into: rect).cropped(to: rect)
+        let placed = wipeContent(image, source: source, rect: rect, settings: settings, backdrop: backdropImage(state), unit: unit)
 
         let radius: CGFloat
         switch settings.shape {

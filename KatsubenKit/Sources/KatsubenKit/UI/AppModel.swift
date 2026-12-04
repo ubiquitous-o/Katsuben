@@ -48,6 +48,17 @@ public final class AppModel: ObservableObject {
         }
     }
 
+    /// 取り消す・やり直す。文字の入力中は入力欄のものを、それ以外は編集内容を対象にする
+    func undoRedo(redo: Bool) {
+        if NSApp.keyWindow?.firstResponder is NSText || editor == nil {
+            NSApp.sendAction(Selector((redo ? "redo:" : "undo:")), to: nil, from: nil)
+        } else if redo {
+            editor?.redo()
+        } else {
+            editor?.undo()
+        }
+    }
+
     func closeEditor() {
         editor?.close()
         editor = nil
@@ -70,6 +81,7 @@ struct RootView: View {
         }
         // 表示言語を切り替えたら、画面全体を作り直して新しい言語で表示する
         .id(language.resolved)
+        .onChange(of: language.resolved) { _, _ in app.editor?.refreshLabels() }
         .environment(\.locale, Locale(identifier: language.resolved.rawValue))
         .frame(minWidth: 980, minHeight: 640)
         .alert(L("エラー", "Error"), isPresented: Binding(get: { app.errorMessage != nil }, set: { if !$0 { app.errorMessage = nil } })) {
@@ -117,6 +129,12 @@ public struct KatsubenScene: Scene {
                 Divider()
                 Button(L("録画を停止", "Stop Recording")) { Task { await app.recorder.stop() } }
                     .keyboardShortcut(".")
+            }
+            CommandGroup(replacing: .undoRedo) {
+                Button(L("取り消す", "Undo")) { app.undoRedo(redo: false) }
+                    .keyboardShortcut("z")
+                Button(L("やり直す", "Redo")) { app.undoRedo(redo: true) }
+                    .keyboardShortcut("z", modifiers: [.command, .shift])
             }
             CommandGroup(replacing: .saveItem) {
                 Button(L("保存", "Save")) { app.editor?.saveNow() }

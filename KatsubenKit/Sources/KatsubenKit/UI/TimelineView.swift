@@ -1,24 +1,24 @@
 import SwiftUI
 
-/// タイムライン。上から 目盛り / 映像（トリム・カット・早送り）/ ズーム / 字幕 / 入力イベント。
-/// 横軸は元の録画の時間。カットした場所も見えるままにして、あとで戻せるようにしている
+/// タイムライン。上から 目盛り / 映像（クリップと空白）/ ズーム / 字幕 / 入力イベント。
+/// 横軸は編集後の時間（書き出す動画の時間）。
+/// ズーム・字幕・入力イベントは元の録画の時刻で持っているので、読み替えて置く
 struct TimelineView: View {
     @ObservedObject var model: EditorModel
     @State private var magnification: Double = 1
     @State private var zoomDrag: (origin: ZoomSegment, mode: DragMode)?
-    @State private var trimDrag: (start: Double, end: Double)?
-    /// 範囲選択のドラッグを始めた時刻
-    @State private var selectionAnchor: Double?
-    @State private var editDrag: (origin: TimeEdit, left: Bool)?
+    @State private var captionDrag: (origin: CaptionSegment, mode: DragMode)?
     /// 映像トラック上のポインタの位置（レーザーツールの分割線に使う）
     @State private var razorX: CGFloat?
 
+    /// ブロックのどこをつかんだか。本体なら移動、端なら伸縮
     private enum DragMode { case move, left, right }
 
     private let rulerHeight: CGFloat = 20
     private let rowHeight: CGFloat = 26
     private let gap: CGFloat = 5
     private let labelWidth: CGFloat = 54
+    private let handleWidth: CGFloat = 7
 
     private var clipY: CGFloat { rulerHeight + gap }
     private var zoomY: CGFloat { clipY + rowHeight + gap }
@@ -66,10 +66,12 @@ struct TimelineView: View {
             .offset(y: y)
     }
 
+    /// タイムライン上の時刻 → 横位置
     private func x(_ t: Double, _ width: CGFloat) -> CGFloat {
         CGFloat(t / model.duration) * width
     }
 
+    /// 横位置 → タイムライン上の時刻
     private func time(_ x: CGFloat, _ width: CGFloat) -> Double {
         min(max(0, Double(x / width) * model.duration), model.duration)
     }
@@ -77,6 +79,7 @@ struct TimelineView: View {
     @ViewBuilder
     private func content(width: CGFloat) -> some View {
         let duration = model.duration
+        let map = model.timeMap
         ZStack(alignment: .topLeading) {
             // 目盛り＋入力イベント。ドラッグで再生位置を動かす
             Canvas { context, size in
@@ -88,12 +91,20 @@ struct TimelineView: View {
                     context.draw(Text(timecode(t, tenths: step < 1)).font(.system(size: 9)).foregroundColor(.secondary), at: CGPoint(x: px + 3, y: 6), anchor: .leading)
                     t += step
                 }
+                // 削除したクリップの中のイベントは出さない
                 for click in model.events.clicks {
-                    let px = CGFloat(click.t / duration) * size.width
-                    context.fill(Path(ellipseIn: CGRect(x: px - 2.5, y: eventY + 1, width: 5, height: 5)), with: .color(.yellow))
+                    guard let out = map.visibleOutput(source: click.t) else { continue }
+                    let px = CGFloat(out / duration) * size.width
+                    context.fill(Path(ellipseIn: CGRect(x: px - 2.5, y: eventY + 1, width: 5, height: 5)), with: .color(click.button == 0 ? .yellow : .orange))
+                }
+                for scroll in model.events.scrolls {
+                    guard let out = map.visibleOutput(source: scroll.t) else { continue }
+                    let px = CGFloat(out / duration) * size.width
+                    context.fill(Path(CGRect(x: px - 2, y: eventY + 2, width: 4, height: 3)), with: .color(.green))
                 }
                 for key in model.events.keys {
-                    let px = CGFloat(key.t / duration) * size.width
+                    guard let out = map.visibleOutput(source: key.t) else { continue }
+                    let px = CGFloat(out / duration) * size.width
                     context.fill(Path(CGRect(x: px - 1, y: eventY + 8, width: 2, height: 5)), with: .color(.cyan))
                 }
             }
@@ -122,44 +133,27 @@ struct TimelineView: View {
         return candidates.first { $0 >= target } ?? 600
     }
 
-    // MARK: 映像（トリム・カット・早送り）
+    // MARK: 映像（クリップと空白）
+
+    private var razor: Bool { model.tool == .razor }
 
     private func clipRow(width: CGFloat) -> some View {
-        let start = model.manifest.trimStart
-        let end = model.manifest.trimEnd
-        return ZStack(alignment: .topLeading) {
-            // 選択ツール：クリックでクリップを選ぶ。ドラッグで範囲を選ぶ。
-            // レーザーツール：クリックした位置で分割する
+        ZStack(alignment: .topLeading) {
+            // 選択ツール：クリックでクリップ・空白を選ぶ。レーザーツール：クリックした位置で分割する
             RoundedRectangle(cornerRadius: 5)
-                .fill(Color.secondary.opacity(0.18))
+                .fill(Color.secondary.opacity(0.1))
                 .frame(width: width, height: rowHeight)
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("timeline")).onChanged { g in
-                    if razor {
-                        razorX = g.location.x
-                        return
-                    }
-                    if selectionAnchor == nil {
-                        guard abs(g.translation.width) >= 3 else { return }
-                        selectionAnchor = time(g.startLocation.x, width)
-                        model.selectedEditID = nil
-                        model.selectedZoomID = nil
-                    }
-                    guard let anchor = selectionAnchor else { return }
-                    let now = time(g.location.x, width)
-                    let low = max(start, min(anchor, now))
-                    let high = min(end, max(anchor, now))
-                    model.selection = high > low ? low...high : nil
-                    model.seek(to: min(max(now, start), end))
+                    if razor { razorX = g.location.x }
                 }.onEnded { g in
+                    guard abs(g.translation.width) < 4 else { return }
+                    let t = time(g.location.x, width)
                     if razor {
-                        model.split(at: time(g.location.x, width))
-                    } else if selectionAnchor == nil {
-                        model.selectClip(at: time(g.location.x, width))
-                    } else if let s = model.selection, s.upperBound - s.lowerBound < EditSettings.minimumLength {
-                        model.selection = nil
+                        model.split(at: t)
+                    } else {
+                        model.selectItem(at: t)
                     }
-                    selectionAnchor = nil
                 })
                 .onContinuousHover(coordinateSpace: .named("timeline")) { phase in
                     switch phase {
@@ -169,32 +163,11 @@ struct TimelineView: View {
                 }
                 .help(razor
                     ? L("クリックした位置でクリップを分割します（V で選択ツールに戻ります）", "Click to split the clip at that point (press V for the Selection Tool)")
-                    : L("クリックでクリップを選択、ドラッグで範囲を選択します。Delete で削除します（C でレーザーツール）", "Click to select a clip, drag to select a range. Press Delete to remove it (press C for the Razor Tool)"))
-            RoundedRectangle(cornerRadius: 5)
-                .fill(Color.accentColor.opacity(0.35))
-                .frame(width: max(2, x(end, width) - x(start, width)), height: rowHeight)
-                .offset(x: x(start, width))
-                .allowsHitTesting(false)
-            ForEach(model.manifest.edits.ranges) { edit in
-                editBlock(edit, width: width)
-                    .allowsHitTesting(!razor)
-            }
-            ForEach(model.manifest.edits.visibleSplits(start: start, end: end), id: \.self) { split in
-                splitMarker(split, width: width)
-                    .allowsHitTesting(!razor)
-            }
-            if let s = model.selection {
-                RoundedRectangle(cornerRadius: 3)
-                    .fill(Color.white.opacity(0.3))
-                    .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color.white, lineWidth: 1.5))
-                    .frame(width: max(2, x(s.upperBound, width) - x(s.lowerBound, width)), height: rowHeight)
-                    .offset(x: x(s.lowerBound, width))
+                    : L("クリックでクリップまたは空白を選択します。Delete を押すと、クリップは空白になり、空白は詰められます（C でレーザーツール）", "Click to select a clip or a gap. Press Delete to turn a clip into a gap, or to close a gap (press C for the Razor Tool)"))
+            ForEach(model.manifest.timelineLayout) { entry in
+                itemBlock(entry, width: width)
                     .allowsHitTesting(false)
             }
-            trimHandle(isStart: true, width: width)
-                .allowsHitTesting(!razor)
-            trimHandle(isStart: false, width: width)
-                .allowsHitTesting(!razor)
             if razor, let razorX {
                 // レーザーツールの分割位置
                 Rectangle()
@@ -215,98 +188,127 @@ struct TimelineView: View {
         .offset(y: clipY)
     }
 
-    private var razor: Bool { model.tool == .razor }
-
-    /// 分割位置。右クリックで分割を解除できる
-    private func splitMarker(_ split: Double, width: CGFloat) -> some View {
-        Rectangle()
-            .fill(Color(nsColor: .windowBackgroundColor))
-            .frame(width: 2, height: rowHeight)
-            .frame(width: 6, height: rowHeight)
-            .contentShape(Rectangle())
-            .offset(x: x(split, width) - 3)
-            .help(L("分割位置。右クリックで分割を解除できます", "Split point. Right-click to remove the split"))
-            .contextMenu {
-                Button(L("分割を解除", "Remove Split")) { model.removeSplit(split) }
-            }
+    /// クリップまたは空白 1 つ。隣との境目が見えるよう、右端を 1 ポイント空ける
+    @ViewBuilder
+    private func itemBlock(_ entry: TimelineEntry, width: CGFloat) -> some View {
+        let w = max(2, x(entry.end, width) - x(entry.start, width) - 1)
+        let selected = model.selectedItemID == entry.item.id
+        let shape = RoundedRectangle(cornerRadius: 4)
+        if entry.item.isClip {
+            shape
+                .fill(Color.accentColor.opacity(selected ? 0.8 : 0.4))
+                .overlay(shape.strokeBorder(selected ? Color.white : .clear, lineWidth: 1.5))
+                .overlay(alignment: .leading) {
+                    if entry.item.rate != 1 {
+                        Label(rateLabel(entry.item.rate), systemImage: entry.item.rate > 1 ? "forward.fill" : "tortoise.fill")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                            .fixedSize()
+                            .padding(.horizontal, 5)
+                    }
+                }
+                .frame(width: w, height: rowHeight)
+                .clipped()
+                .offset(x: x(entry.start, width))
+        } else {
+            shape
+                .fill(Color.black.opacity(selected ? 0.5 : 0.25))
+                .overlay(shape.strokeBorder(
+                    selected ? Color.white : Color.secondary.opacity(0.7),
+                    style: StrokeStyle(lineWidth: selected ? 1.5 : 1, dash: selected ? [] : [4, 3])
+                ))
+                .frame(width: w, height: rowHeight)
+                .offset(x: x(entry.start, width))
+        }
     }
 
-    /// カット・早送りの区間。クリックで選ぶ。左右の端をドラッグすると長さを変えられる
-    private func editBlock(_ edit: TimeEdit, width: CGFloat) -> some View {
-        let w = max(4, x(edit.end, width) - x(edit.start, width))
-        let selected = model.selectedEditID == edit.id
-        let cut = edit.kind == .cut
-        return RoundedRectangle(cornerRadius: 3)
-            .fill(cut ? Color.black.opacity(selected ? 0.8 : 0.6) : Color.green.opacity(selected ? 0.9 : 0.6))
-            .overlay(RoundedRectangle(cornerRadius: 3).stroke(selected ? Color.white : .clear, lineWidth: 1.5))
-            .overlay(
-                Label(edit.label, systemImage: cut ? "trash" : "forward.fill")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .padding(.horizontal, 4),
-                alignment: .leading
-            )
+    // MARK: ズーム・字幕のブロック
+
+    /// ズーム・字幕のブロック 1 つ。本体はクリックで選択・ドラッグで移動、左右の端はドラッグで伸縮。
+    /// start / end は元の録画の時刻。削除したクリップの中に全部入っているものは出さない
+    @ViewBuilder
+    private func rangeBlock(
+        start: Double, end: Double, width: CGFloat, color: Color, selected: Bool, text: String, help: String,
+        onSelect: @escaping () -> Void, onDrag: @escaping (DragMode, CGFloat) -> Void, onDragEnd: @escaping () -> Void
+    ) -> some View {
+        if let range = model.timeMap.outputRange(start: start, end: end) {
+            let w = max(6, x(range.end, width) - x(range.start, width))
+            // 短すぎるブロックには、つかむ端を出さない（移動だけ）
+            let resizable = w > handleWidth * 3
+            let shape = RoundedRectangle(cornerRadius: 4)
+            ZStack {
+                shape
+                    .fill(color.opacity(selected ? 0.95 : 0.55))
+                    .overlay(shape.strokeBorder(selected ? Color.white : .clear, lineWidth: 1.5))
+                    .overlay(alignment: .leading) {
+                        Text(text)
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                            .padding(.horizontal, resizable ? handleWidth + 1 : 3)
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: onSelect)
+                    .gesture(blockDrag(.move, onDrag: onDrag, onDragEnd: onDragEnd))
+                if resizable {
+                    HStack(spacing: 0) {
+                        edgeHandle(selected: selected)
+                            .gesture(blockDrag(.left, onDrag: onDrag, onDragEnd: onDragEnd))
+                        Spacer(minLength: 0)
+                        edgeHandle(selected: selected)
+                            .gesture(blockDrag(.right, onDrag: onDrag, onDragEnd: onDragEnd))
+                    }
+                }
+            }
             .frame(width: w, height: rowHeight)
             .clipped()
-            .offset(x: x(edit.start, width))
-            .help(cut ? L("削除した区間（書き出しに含まれません）。選択して「復元」で元に戻せます", "Deleted segment (not included in the export). Select it and click Restore to bring it back") : L("速度を変更した区間（無音になります）。選択して「復元」で元に戻せます", "Speed-changed segment (audio is muted). Select it and click Restore to bring it back"))
-            .onTapGesture {
-                model.selectedEditID = model.selectedEditID == edit.id ? nil : edit.id
-                model.selectedZoomID = nil
-                model.selection = nil
-            }
-            .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .named("timeline")).onChanged { g in
-                if editDrag?.origin.id != edit.id {
-                    // つかんだ位置に近いほうの端を動かす
-                    let local = g.startLocation.x - x(edit.start, width)
-                    editDrag = (edit, local < w / 2)
-                    model.selectedEditID = edit.id
-                    model.selectedZoomID = nil
-                    model.selection = nil
-                }
-                let ranges = model.manifest.edits.ranges
-                guard let drag = editDrag, let index = ranges.firstIndex(where: { $0.id == edit.id }) else { return }
-                let dt = Double(g.translation.width / width) * model.duration
-                // 隣の区間とは重ねない
-                if drag.left {
-                    let floor = index > 0 ? ranges[index - 1].end : 0
-                    let value = min(max(floor, drag.origin.start + dt), drag.origin.end - EditSettings.minimumLength)
-                    model.manifest.edits.ranges[index].start = value
-                    model.seek(to: value)
-                } else {
-                    let ceiling = index < ranges.count - 1 ? ranges[index + 1].start : model.duration
-                    let value = max(min(ceiling, drag.origin.end + dt), drag.origin.start + EditSettings.minimumLength)
-                    model.manifest.edits.ranges[index].end = value
-                    model.seek(to: value)
-                }
-            }.onEnded { _ in editDrag = nil })
+            .offset(x: x(range.start, width))
+            .help(help)
+        }
     }
 
-    private func trimHandle(isStart: Bool, width: CGFloat) -> some View {
-        let t = isStart ? model.manifest.trimStart : model.manifest.trimEnd
-        return RoundedRectangle(cornerRadius: 2)
-            .fill(Color.accentColor)
-            .frame(width: 7, height: rowHeight)
-            .overlay(Rectangle().fill(.white.opacity(0.8)).frame(width: 1, height: 10))
-            .offset(x: x(t, width) - (isStart ? 0 : 7))
-            .help(isStart ? L("書き出し範囲の開始点", "Start of the export range") : L("書き出し範囲の終了点", "End of the export range"))
-            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named("timeline")).onChanged { g in
-                if trimDrag == nil { trimDrag = (model.manifest.trimStart, model.manifest.trimEnd) }
-                guard let origin = trimDrag else { return }
-                let dt = Double(g.translation.width / width) * model.duration
-                if isStart {
-                    let value = min(max(0, origin.start + dt), origin.end - 0.2)
-                    model.manifest.trim.start = value
-                    model.seek(to: value)
-                } else {
-                    let value = max(min(model.duration, origin.end + dt), origin.start + 0.2)
-                    model.manifest.trim.end = value >= model.duration - 0.01 ? nil : value
-                    model.seek(to: value)
-                }
-            }.onEnded { _ in trimDrag = nil })
+    /// ブロックの端。ここにポインタを乗せると、左右に伸縮するカーソルになる
+    private func edgeHandle(selected: Bool) -> some View {
+        Color.clear
+            .frame(width: handleWidth, height: rowHeight)
+            .overlay(Capsule().fill(Color.white.opacity(selected ? 0.95 : 0.55)).frame(width: 2, height: 11))
+            .contentShape(Rectangle())
+            .pointerStyle(.columnResize)
     }
+
+    private func blockDrag(_ mode: DragMode, onDrag: @escaping (DragMode, CGFloat) -> Void, onDragEnd: @escaping () -> Void) -> some Gesture {
+        // ブロック自体が動くので、動かないタイムラインの座標で測る
+        DragGesture(minimumDistance: 2, coordinateSpace: .named("timeline"))
+            .onChanged { onDrag(mode, $0.translation.width) }
+            .onEnded { _ in onDragEnd() }
+    }
+
+    /// ドラッグ後の範囲（元の録画の時刻）。ドラッグの量はタイムライン上の長さなので、読み替える
+    private func movedRange(start: Double, end: Double, mode: DragMode, translation: CGFloat, width: CGFloat, minimum: Double) -> (start: Double, end: Double) {
+        let dt = Double(translation / width) * model.duration
+        guard abs(dt) > 1e-6 else { return (start, end) }
+        let map = model.timeMap
+        let limit = model.sourceDuration
+        switch mode {
+        case .move:
+            let length = end - start
+            let moved = map.source(output: map.output(source: start) + dt)
+            let s = min(max(0, moved), max(0, limit - length))
+            return (s, s + length)
+        case .left:
+            let moved = map.source(output: map.output(source: start) + dt)
+            return (min(max(0, moved), end - minimum), end)
+        case .right:
+            let moved = map.source(output: map.output(source: end) + dt)
+            return (start, max(min(limit, moved), start + minimum))
+        }
+    }
+
+    private static let blockHelp = (
+        ja: "クリックで選択、ドラッグで移動、両端のドラッグで長さを変更します。Delete で削除します",
+        en: "Click to select, drag to move, drag either edge to resize. Press Delete to remove"
+    )
 
     // MARK: ズーム
 
@@ -321,65 +323,42 @@ struct TimelineView: View {
                 })
                 .help(L("ダブルクリックでズームを追加", "Double-click to add a zoom"))
             ForEach(model.manifest.zoom.segments) { segment in
-                zoomBlock(segment, width: width)
+                rangeBlock(
+                    start: segment.start, end: segment.end, width: width,
+                    color: segment.auto ? .purple : .orange,
+                    selected: model.selectedZoomID == segment.id,
+                    text: String(format: "×%.1f", segment.scale),
+                    help: L(Self.blockHelp.ja, Self.blockHelp.en),
+                    onSelect: {
+                        model.selectZoom(segment.id)
+                        let now = model.sourceTime
+                        if now < segment.start || now > segment.end {
+                            model.seek(toSource: (segment.start + segment.end) / 2)
+                        }
+                    },
+                    onDrag: { mode, translation in dragZoom(segment, mode, translation, width: width) },
+                    onDragEnd: {
+                        zoomDrag = nil
+                        model.manifest.zoom.segments.sort { $0.start < $1.start }
+                    }
+                )
             }
         }
         .offset(y: zoomY)
     }
 
-    private func zoomBlock(_ segment: ZoomSegment, width: CGFloat) -> some View {
-        let w = max(6, x(segment.end, width) - x(segment.start, width))
-        let selected = model.selectedZoomID == segment.id
-        return RoundedRectangle(cornerRadius: 5)
-            .fill(segment.auto ? Color.purple.opacity(selected ? 0.9 : 0.55) : Color.orange.opacity(selected ? 0.95 : 0.6))
-            .overlay(RoundedRectangle(cornerRadius: 5).stroke(selected ? Color.white : .clear, lineWidth: 1.5))
-            .overlay(
-                Text(String(format: "×%.1f", segment.scale))
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                    .padding(.horizontal, 5),
-                alignment: .leading
-            )
-            .frame(width: w, height: rowHeight)
-            .clipped()
-            .offset(x: x(segment.start, width))
-            .onTapGesture {
-                model.selectedZoomID = segment.id
-                model.selectedEditID = nil
-                model.selection = nil
-                if model.currentTime < segment.start || model.currentTime > segment.end {
-                    model.seek(to: (segment.start + segment.end) / 2)
-                }
-            }
-            .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .named("timeline")).onChanged { g in
-                if zoomDrag?.origin.id != segment.id {
-                    // つかんだ位置で 移動 / 左端 / 右端 を決める
-                    let local = g.startLocation.x - x(segment.start, width)
-                    let mode: DragMode = w > 18 && local < 7 ? .left : (w > 18 && local > w - 7 ? .right : .move)
-                    zoomDrag = (segment, mode)
-                    model.selectedZoomID = segment.id
-                }
-                guard let drag = zoomDrag, let index = model.manifest.zoom.segments.firstIndex(where: { $0.id == segment.id }) else { return }
-                let dt = Double(g.translation.width / width) * model.duration
-                let length = drag.origin.end - drag.origin.start
-                var updated = model.manifest.zoom.segments[index]
-                switch drag.mode {
-                case .move:
-                    let start = min(max(0, drag.origin.start + dt), model.duration - length)
-                    updated.start = start
-                    updated.end = start + length
-                case .left:
-                    updated.start = min(max(0, drag.origin.start + dt), drag.origin.end - 0.3)
-                case .right:
-                    updated.end = max(min(model.duration, drag.origin.end + dt), drag.origin.start + 0.3)
-                }
-                updated.auto = false
-                model.manifest.zoom.segments[index] = updated
-            }.onEnded { _ in
-                zoomDrag = nil
-                model.manifest.zoom.segments.sort { $0.start < $1.start }
-            })
+    private func dragZoom(_ segment: ZoomSegment, _ mode: DragMode, _ translation: CGFloat, width: CGFloat) {
+        if zoomDrag?.origin.id != segment.id || zoomDrag?.mode != mode {
+            zoomDrag = (segment, mode)
+            model.selectZoom(segment.id)
+        }
+        guard let drag = zoomDrag, let index = model.manifest.zoom.segments.firstIndex(where: { $0.id == segment.id }) else { return }
+        let range = movedRange(start: drag.origin.start, end: drag.origin.end, mode: mode, translation: translation, width: width, minimum: 0.3)
+        var updated = model.manifest.zoom.segments[index]
+        updated.start = range.start
+        updated.end = range.end
+        updated.auto = false
+        if updated != model.manifest.zoom.segments[index] { model.manifest.zoom.segments[index] = updated }
     }
 
     // MARK: 字幕
@@ -389,29 +368,46 @@ struct TimelineView: View {
             RoundedRectangle(cornerRadius: 5)
                 .fill(Color.secondary.opacity(0.1))
                 .frame(width: width, height: rowHeight)
-                .allowsHitTesting(false)
+                .contentShape(Rectangle())
+                .gesture(SpatialTapGesture(count: 2).onEnded { value in
+                    model.addCaption(at: time(value.location.x, width))
+                })
+                .help(L("ダブルクリックで字幕を追加", "Double-click to add a caption"))
             ForEach(model.manifest.captions.segments) { caption in
-                let w = max(4, x(caption.end, width) - x(caption.start, width))
-                let selected = model.selectedCaptionID == caption.id
-                RoundedRectangle(cornerRadius: 4)
-                    .fill(Color.teal.opacity(selected ? 0.9 : 0.5))
-                    .overlay(
-                        Text(caption.text)
-                            .font(.system(size: 10))
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                            .padding(.horizontal, 4),
-                        alignment: .leading
-                    )
-                    .frame(width: w, height: rowHeight)
-                    .clipped()
-                    .offset(x: x(caption.start, width))
-                    .onTapGesture {
-                        model.selectedCaptionID = caption.id
-                        model.seek(to: caption.start + 0.01)
+                rangeBlock(
+                    start: caption.start, end: caption.end, width: width,
+                    color: .teal,
+                    selected: model.selectedCaptionID == caption.id,
+                    text: caption.text,
+                    help: L(Self.blockHelp.ja, Self.blockHelp.en),
+                    onSelect: {
+                        model.selectCaption(caption.id)
+                        let now = model.sourceTime
+                        if now < caption.start || now > caption.end {
+                            model.seek(toSource: caption.start + 0.01)
+                        }
+                    },
+                    onDrag: { mode, translation in dragCaption(caption, mode, translation, width: width) },
+                    onDragEnd: {
+                        captionDrag = nil
+                        model.manifest.captions.segments.sort { $0.start < $1.start }
                     }
+                )
             }
         }
         .offset(y: captionY)
+    }
+
+    private func dragCaption(_ caption: CaptionSegment, _ mode: DragMode, _ translation: CGFloat, width: CGFloat) {
+        if captionDrag?.origin.id != caption.id || captionDrag?.mode != mode {
+            captionDrag = (caption, mode)
+            model.selectCaption(caption.id)
+        }
+        guard let drag = captionDrag, let index = model.manifest.captions.segments.firstIndex(where: { $0.id == caption.id }) else { return }
+        let range = movedRange(start: drag.origin.start, end: drag.origin.end, mode: mode, translation: translation, width: width, minimum: 0.2)
+        var updated = model.manifest.captions.segments[index]
+        updated.start = range.start
+        updated.end = range.end
+        if updated != model.manifest.captions.segments[index] { model.manifest.captions.segments[index] = updated }
     }
 }

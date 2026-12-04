@@ -112,10 +112,10 @@ struct InspectorView: View {
                     SliderRow(title: L("中心 X", "Center X"), value: $model.manifest.zoom.segments[index].centerX, range: 0...1, format: percent)
                     SliderRow(title: L("中心 Y", "Center Y"), value: $model.manifest.zoom.segments[index].centerY, range: 0...1, format: percent)
                     LabeledContent(L("範囲", "Range")) {
-                        Text("\(timecode(model.manifest.zoom.segments[index].start)) – \(timecode(model.manifest.zoom.segments[index].end))")
+                        Text("\(timecode(model.timeMap.output(source: model.manifest.zoom.segments[index].start))) – \(timecode(model.timeMap.output(source: model.manifest.zoom.segments[index].end)))")
                             .monospacedDigit()
                     }
-                    Text(L("プレビューをクリックして中心を指定します。範囲はタイムラインでドラッグして変更します。", "Click the preview to set the center. Drag in the timeline to change the range."))
+                    Text(L("プレビューをクリックして中心を指定します。範囲は、タイムラインでブロックの両端をドラッグして変更します。", "Click the preview to set the center. To change the range, drag either edge of the block in the timeline."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Button(L("ズームを削除", "Delete Zoom"), role: .destructive) { model.deleteSelectedZoom() }
@@ -162,6 +162,7 @@ struct InspectorView: View {
                     SliderRow(title: L("サイズ", "Size"), value: $model.manifest.cursor.clickSize, range: 0.015...0.12, format: percent)
                 }
                 LabeledContent(L("クリックの記録数", "Recorded Clicks"), value: "\(model.events.clicks.count)")
+                LabeledContent(L("スクロールの記録数", "Recorded Scrolls"), value: "\(model.events.scrolls.count)")
             }
             Section(L("カーソル", "Cursor")) {
                 Toggle(L("カーソルをハイライト", "Highlight Cursor"), isOn: $model.manifest.cursor.highlight)
@@ -181,6 +182,8 @@ struct InspectorView: View {
                     }
                     SliderRow(title: L("サイズ", "Size"), value: $model.manifest.keys.size, range: 0.02...0.08, format: percent)
                     SliderRow(title: L("表示時間", "Display Time"), value: $model.manifest.keys.hold, range: 0.5...4) { String(format: L("%.1f 秒", "%.1f s"), $0) }
+                    Toggle(L("マウス操作を表示", "Show Mouse Actions"), isOn: Binding(get: { model.manifest.keys.showsMouse }, set: { model.manifest.keys.showMouse = $0 }))
+                        .help(L("クリックの種類（左・右・中・ダブルクリック）、スクロール、ピンチを表示します", "Shows the kind of click (left, right, middle, double), scrolling, and pinching"))
                 }
                 LabeledContent(L("キー入力の記録数", "Recorded Keystrokes"), value: "\(model.events.keys.count)")
                 if model.events.keys.isEmpty {
@@ -220,6 +223,34 @@ struct InspectorView: View {
                                     .help(L("録画全体から人物の範囲を検出し、切り抜きの位置とサイズの基準にします", "Detects the person area across the recording and uses it as the basis for cutout position and size"))
                             }
                         }
+                        if !cutout {
+                            Picker(L("背景", "Background"), selection: Binding(get: { model.manifest.camera.backdropKind }, set: { model.manifest.camera.backdrop = $0 })) {
+                                ForEach(CameraBackdrop.allCases, id: \.self) { Text($0.label).tag($0) }
+                            }
+                            .pickerStyle(.segmented)
+                            .help(L("人物を検出し、人物の後ろに映すものを選択します", "Detects the person and chooses what is shown behind them"))
+                            if model.manifest.camera.backdropKind == .image {
+                                LabeledContent(L("背景画像", "Background Image")) {
+                                    HStack(spacing: 8) {
+                                        if model.manifest.camera.backdropFile == nil {
+                                            Text(L("未選択", "None Selected")).foregroundStyle(.secondary)
+                                        }
+                                        Button(L("画像を選択…", "Choose Image…")) { model.chooseCameraBackdrop() }
+                                            .controlSize(.small)
+                                    }
+                                }
+                            }
+                            Toggle(L("背景をぼかす", "Blur Background"), isOn: Binding(
+                                get: { model.manifest.camera.backdropBlurAmount > 0.001 },
+                                set: { model.manifest.camera.backdropBlur = $0 ? 0.5 : 0 }
+                            ))
+                            if model.manifest.camera.backdropBlurAmount > 0.001 {
+                                SliderRow(title: L("ぼかしの強さ", "Blur Amount"), value: Binding(
+                                    get: { model.manifest.camera.backdropBlurAmount },
+                                    set: { model.manifest.camera.backdropBlur = max(0.05, $0) }
+                                ), range: 0.05...1, format: percent)
+                            }
+                        }
                         Picker(L("位置", "Position"), selection: $model.manifest.camera.anchor) {
                             ForEach(OverlayAnchor.allCases, id: \.self) { Text($0.label).tag($0) }
                         }
@@ -249,6 +280,20 @@ struct InspectorView: View {
 
     private var captionsTab: some View {
         Form {
+            if let index = model.selectedCaptionIndex {
+                Section(L("選択中の字幕", "Selected Caption")) {
+                    TextField(L("テキスト", "Text"), text: $model.manifest.captions.segments[index].text, axis: .vertical)
+                        .lineLimit(2...6)
+                    LabeledContent(L("範囲", "Range")) {
+                        Text("\(timecode(model.timeMap.output(source: model.manifest.captions.segments[index].start))) – \(timecode(model.timeMap.output(source: model.manifest.captions.segments[index].end)))")
+                            .monospacedDigit()
+                    }
+                    Text(L("範囲は、タイムラインでブロックをドラッグして移動、両端をドラッグして変更します。", "In the timeline, drag the block to move it, or drag either edge to change the range."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Button(L("字幕を削除", "Delete Caption"), role: .destructive) { model.deleteSelection() }
+                }
+            }
             Section(L("文字起こし", "Transcription")) {
                 Picker(L("モデル", "Model"), selection: $model.manifest.captions.model) {
                     ForEach(TranscribeModel.all) { Text($0.label).tag($0.id) }
@@ -281,9 +326,9 @@ struct InspectorView: View {
             Section(L("字幕（\(model.manifest.captions.segments.count)）", "Captions (\(model.manifest.captions.segments.count))")) {
                 ForEach($model.manifest.captions.segments) { $caption in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Button(timecode(caption.start)) {
-                            model.selectedCaptionID = caption.id
-                            model.seek(to: caption.start + 0.01)
+                        Button(timecode(model.timeMap.output(source: caption.start))) {
+                            model.selectCaption(caption.id)
+                            model.seek(toSource: caption.start + 0.01)
                         }
                         .buttonStyle(.plain)
                         .font(.caption.monospacedDigit())
@@ -340,7 +385,7 @@ struct InspectorView: View {
                         Picker(L("キャラクター", "Character"), selection: Binding(
                             get: { String(model.manifest.voice.voicevoxSpeaker) },
                             set: { id in
-                                model.manifest.voice.voicevoxSpeaker = Int(id) ?? 3
+                                model.manifest.voice.voicevoxSpeaker = Int(id) ?? 46
                                 model.manifest.voice.voicevoxSpeakerName = model.voicevoxSpeakers.first { $0.id == id }?.name ?? ""
                             }
                         )) {

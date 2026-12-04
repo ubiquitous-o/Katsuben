@@ -67,7 +67,7 @@ struct EditorView: View {
             if model.tool == .razor {
                 model.tool = .select
             } else {
-                model.clearClipSelection()
+                model.clearSelection()
             }
             return true
         default:
@@ -136,7 +136,7 @@ struct EditorView: View {
     private var transport: some View {
         HStack(spacing: 14) {
             Button {
-                model.seek(to: model.manifest.trimStart)
+                model.seek(to: 0)
             } label: {
                 Image(systemName: "backward.end.fill")
             }
@@ -153,15 +153,15 @@ struct EditorView: View {
             .buttonStyle(.borderless)
             .help(L("再生／一時停止（スペース）", "Play/Pause (Space)"))
 
-            // 書き出した動画での時刻と長さ（トリム・削除・速度変更を反映）
-            Text("\(timecode(model.timeMap.output(source: model.currentTime))) / \(timecode(model.timeMap.outputDuration))")
+            // タイムライン上の時刻と長さ（書き出す動画と同じ）
+            Text("\(timecode(model.currentTime)) / \(timecode(model.duration))")
                 .font(.callout.monospacedDigit())
                 .foregroundStyle(.secondary)
                 .help(L("書き出し後の再生位置 / 長さ", "Position / duration in the exported video"))
 
             Picker("", selection: $model.tool) {
                 Image(systemName: "cursorarrow")
-                    .help(L("選択ツール（V）：クリップをクリックして選択、ドラッグで範囲を選択", "Selection Tool (V): click a clip to select it, drag to select a range"))
+                    .help(L("選択ツール（V）：クリップまたは空白をクリックして選択", "Selection Tool (V): click a clip or a gap to select it"))
                     .tag(EditTool.select)
                 Image(systemName: "scissors")
                     .help(L("レーザーツール（C）：クリックした位置でクリップを分割", "Razor Tool (C): click to split the clip at that point"))
@@ -172,60 +172,57 @@ struct EditorView: View {
             .fixedSize()
             .help(L("選択ツール（V）／レーザーツール（C）", "Selection Tool (V) / Razor Tool (C)"))
 
+            HStack(spacing: 6) {
+                Button {
+                    model.undo()
+                } label: {
+                    Image(systemName: "arrow.uturn.backward")
+                }
+                .buttonStyle(.borderless)
+                .disabled(!model.canUndo)
+                .help(L("取り消す（⌘Z）", "Undo (⌘Z)"))
+                Button {
+                    model.redo()
+                } label: {
+                    Image(systemName: "arrow.uturn.forward")
+                }
+                .buttonStyle(.borderless)
+                .disabled(!model.canRedo)
+                .help(L("やり直す（⇧⌘Z）", "Redo (⇧⌘Z)"))
+            }
+
             Spacer()
 
-            if let edit = model.selectedEdit {
-                // 選択中の区間（削除・速度変更）の種類を変える
-                Menu {
-                    Button(L("削除", "Delete")) { model.changeSelectedEdit(rate: nil) }
-                    ForEach(EditSettings.rates, id: \.self) { rate in
-                        Button(L("速度 ×\(Int(rate))", "Speed ×\(Int(rate))")) { model.changeSelectedEdit(rate: rate) }
-                    }
-                } label: {
-                    Label(edit.kind == .cut ? L("削除", "Deleted") : L("速度 \(edit.label)", "Speed \(edit.label)"), systemImage: edit.kind == .cut ? "trash" : "forward.fill")
-                }
-                .controlSize(.small)
-                .fixedSize()
-                .help(L("選択中の区間の種類を変更", "Change the type of the selected segment"))
-                Button {
-                    model.removeSelectedEdit()
-                } label: {
-                    Label(L("復元", "Restore"), systemImage: "arrow.uturn.backward")
-                }
-                .controlSize(.small)
-                .help(L("削除・速度変更を解除し、元の映像に戻します", "Remove the deletion or speed change and restore the original footage"))
-            } else {
-                Button {
-                    model.applyEdit(rate: nil)
-                } label: {
-                    Label(L("削除", "Delete"), systemImage: "trash")
-                }
-                .controlSize(.small)
-                .disabled(model.selection == nil)
-                .help(L("選択中のクリップまたは範囲を削除し、前後を詰めます（Delete）", "Delete the selected clip or range and close the gap (Delete)"))
-                Menu {
-                    ForEach(EditSettings.rates, id: \.self) { rate in
-                        Button("×\(Int(rate))") { model.applyEdit(rate: rate) }
-                    }
-                } label: {
-                    Label(L("速度変更", "Speed"), systemImage: "forward.fill")
-                }
-                .controlSize(.small)
-                .fixedSize()
-                .disabled(model.selection == nil)
-                .help(L("選択中のクリップまたは範囲の再生速度を上げます（その区間は無音になります）", "Speed up the selected clip or range (audio is muted in that segment)"))
-            }
-            Menu {
-                Button(L("再生位置を開始点に設定", "Set Start to Playhead")) { model.trimStartHere() }
-                Button(L("再生位置を終了点に設定", "Set End to Playhead")) { model.trimEndHere() }
-                Divider()
-                Button(L("トリムを解除", "Clear Trim")) { model.manifest.trim = TrimSettings() }
+            Button {
+                model.deleteSelection()
             } label: {
-                Label(L("トリム", "Trim"), systemImage: "timeline.selection")
+                Label(L("削除", "Delete"), systemImage: "trash")
+            }
+            .controlSize(.small)
+            .disabled(!model.hasSelection)
+            .help(L("選択中の項目を削除します（Delete）。クリップは空白になり、空白は詰められます", "Delete the selected item (Delete). A clip becomes a gap; a gap is closed"))
+
+            // 選択中のクリップの再生速度
+            let clip = model.selectedItem.flatMap { $0.isClip ? $0 : nil }
+            Menu {
+                ForEach(EditSettings.rates, id: \.self) { rate in
+                    Button {
+                        model.setSelectedRate(rate)
+                    } label: {
+                        if clip?.rate == rate {
+                            Label(rateLabel(rate), systemImage: "checkmark")
+                        } else {
+                            Text(rateLabel(rate))
+                        }
+                    }
+                }
+            } label: {
+                Label(clip.map { L("速度 \(rateLabel($0.rate))", "Speed \(rateLabel($0.rate))") } ?? L("速度", "Speed"), systemImage: "speedometer")
             }
             .controlSize(.small)
             .fixedSize()
-            .help(L("書き出し範囲の開始点・終了点を設定します。タイムラインのハンドルでも変更できます", "Set the start and end of the export range. You can also drag the handles in the timeline"))
+            .disabled(clip == nil)
+            .help(L("選択中のクリップの再生速度を変更します（等速以外では無音になります）", "Change the playback speed of the selected clip (audio is muted unless the speed is ×1)"))
 
             Button {
                 model.addZoom(at: model.currentTime)

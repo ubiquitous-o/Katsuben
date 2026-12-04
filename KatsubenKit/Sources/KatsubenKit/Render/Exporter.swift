@@ -25,9 +25,9 @@ public final class Exporter: @unchecked Sendable {
         let manifest = project.manifest
         let settings = manifest.export
         let canvas = manifest.canvasSize()
-        let box = RenderStateBox(RenderState(manifest: manifest, events: project.events))
+        let box = RenderStateBox(RenderState(manifest: manifest, events: project.events, directory: project.url))
         // トリム・カット・早送りは、合成の時間軸に反映済み。先頭から最後まで読む
-        let built = try await CompositionBuilder.build(project: project, box: box, canvas: canvas, fps: settings.fps, applyEdits: true)
+        let built = try await CompositionBuilder.build(project: project, box: box, canvas: canvas, fps: settings.fps)
 
         let start = CMTime.zero
         let range = CMTimeRange(start: start, duration: built.duration)

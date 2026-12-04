@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 
 /// タイムラインの映像トラックで使うツール
 enum EditTool {
-    /// クリップを選ぶ。ドラッグで範囲を選ぶ
+    /// クリップや空白を選ぶ
     case select
     /// クリックした位置でクリップを分割する
     case razor
@@ -20,13 +20,13 @@ public final class EditorModel: ObservableObject {
     @Published public var manifest: ProjectManifest {
         didSet { if manifest != oldValue { manifestChanged(from: oldValue) } }
     }
+    /// 再生位置。タイムライン上（編集後）の時刻
     @Published var currentTime: Double = 0
     @Published var isPlaying = false
-    @Published var selectedZoomID: UUID?
-    @Published var selectedCaptionID: UUID?
-    /// タイムラインで選んでいる範囲（元の録画の時刻）。カット・早送りの対象
-    @Published var selection: ClosedRange<Double>?
-    @Published var selectedEditID: UUID?
+    /// 選択中のもの。映像トラックのクリップ・空白、ズーム、字幕のうち、選べるのは 1 つだけ
+    @Published private(set) var selectedItemID: UUID?
+    @Published private(set) var selectedZoomID: UUID?
+    @Published private(set) var selectedCaptionID: UUID?
     /// タイムラインの映像トラックで使うツール（V = 選択、C = レーザー）
     @Published var tool: EditTool = .select
     @Published var isReady = false
@@ -39,12 +39,17 @@ public final class EditorModel: ObservableObject {
     @Published var showExport = false
     /// 切り抜きワイプのために、カメラ映像の人物の範囲を調べている最中か
     @Published var isMeasuringPerson = false
+    /// 取り消し・やり直しのために取っておく、変更前の内容
+    @Published private var undoStack: [ProjectManifest] = []
+    @Published private var redoStack: [ProjectManifest] = []
 
     let player = AVPlayer()
     private let box: RenderStateBox
+    /// 元の録画の時刻と、タイムライン上の時刻の対応
+    private(set) var timeMap: TimeMap
     private var built: BuiltComposition?
     private var timeObserver: Any?
-    private var boundaryObserver: Any?
+    private var endObserver: Any?
     private var terminateObserver: Any?
     private var saveTask: Task<Void, Never>?
     private var rebuildTask: Task<Void, Never>?
@@ -55,14 +60,25 @@ public final class EditorModel: ObservableObject {
     private var refreshScheduled = false
     private var pendingSeek: Double?
     private var isSeeking = false
+    private var lastChangeAt = Date.distantPast
+    private var isRestoring = false
+    private var undoSuspended = false
 
     public init(project: Project) {
         url = project.url
         events = project.events
         manifest = project.manifest
-        box = RenderStateBox(RenderState(manifest: project.manifest, events: project.events))
+        timeMap = project.manifest.timeMap
+        box = RenderStateBox(RenderState(manifest: project.manifest, events: project.events, directory: project.url))
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] time in
             MainActor.assumeIsolated { self?.tick(time.seconds) }
+        }
+        endObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: nil, queue: .main) { [weak self] note in
+            let item = note.object as? AVPlayerItem
+            MainActor.assumeIsolated {
+                guard let self, item === self.player.currentItem else { return }
+                self.stopPlayback()
+            }
         }
         // 自動保存を待たずに終了しても、編集内容を失わないようにする
         terminateObserver = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
@@ -71,7 +87,12 @@ public final class EditorModel: ObservableObject {
     }
 
     var project: Project { Project(url: url, manifest: manifest, events: events) }
-    var duration: Double { max(0.1, manifest.media.duration) }
+    /// タイムラインの長さ（編集後。書き出す動画の長さ）
+    var duration: Double { max(0.1, timeMap.outputDuration) }
+    /// 元の録画の長さ
+    var sourceDuration: Double { max(0.1, manifest.media.duration) }
+    /// 再生位置の、元の録画での時刻。空白の中では、その直後のクリップの先頭
+    var sourceTime: Double { timeMap.source(output: currentTime) }
     var hasCamera: Bool { manifest.media.cameraFile != nil }
     var hasMic: Bool { manifest.media.micFile != nil }
 
@@ -85,21 +106,21 @@ public final class EditorModel: ObservableObject {
 
     func load() async {
         await rebuild()
-        updateBoundaries()
         isReady = true
         measurePersonBox()
-        seek(to: manifest.trimStart)
+        seek(to: 0)
     }
 
     func close() {
         player.pause()
         work?.cancel()
         personTask?.cancel()
+        rebuildTask?.cancel()
         saveNow()
         if let timeObserver { player.removeTimeObserver(timeObserver) }
         timeObserver = nil
-        if let boundaryObserver { player.removeTimeObserver(boundaryObserver) }
-        boundaryObserver = nil
+        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        endObserver = nil
         if let terminateObserver { NotificationCenter.default.removeObserver(terminateObserver) }
         terminateObserver = nil
         player.replaceCurrentItem(with: nil)
@@ -115,13 +136,19 @@ public final class EditorModel: ObservableObject {
     }
 
     private func manifestChanged(from old: ProjectManifest) {
-        box.state = RenderState(manifest: manifest, events: events)
+        let state = RenderState(manifest: manifest, events: events, directory: url)
+        box.state = state
+        timeMap = state.timeMap
+        recordUndo(old)
         if old.camera.shape != manifest.camera.shape { measurePersonBox() }
-        if old.edits != manifest.edits || old.trim != manifest.trim { updateBoundaries() }
-        if needsRebuild(old, manifest) {
+        let editsChanged = old.edits != manifest.edits
+        if editsChanged, currentTime > duration { currentTime = duration }
+        if editsChanged || needsRebuild(old, manifest) {
+            // 映像トラックの編集はすぐ反映する。それ以外（音量など）は、操作が落ち着くのを少し待つ
+            let delay: UInt64 = editsChanged ? 0 : 250_000_000
             rebuildTask?.cancel()
             rebuildTask = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: 250_000_000)
+                if delay > 0 { try? await Task.sleep(nanoseconds: delay) }
                 if Task.isCancelled { return }
                 await self?.rebuild()
             }
@@ -137,7 +164,7 @@ public final class EditorModel: ObservableObject {
         }
     }
 
-    /// 時間軸そのものを組み直す必要がある変更か
+    /// 時間軸そのものを組み直す必要がある変更か（映像トラックの編集は別に見ている）
     private func needsRebuild(_ a: ProjectManifest, _ b: ProjectManifest) -> Bool {
         if a.canvas.aspect != b.canvas.aspect || a.audio != b.audio { return true }
         if a.voice.mode != b.voice.mode || a.voice.clips != b.voice.clips || a.voice.volume != b.voice.volume { return true }
@@ -145,15 +172,18 @@ public final class EditorModel: ObservableObject {
         return false
     }
 
+    /// プレビューの時間軸を組み直す。映像トラックの編集（分割・削除・空白・速度）は、書き出しと同じように実際に反映する
     private func rebuild() async {
         do {
             let fps = min(60, max(24, manifest.media.fps))
             let result = try await CompositionBuilder.build(project: project, box: box, canvas: previewCanvas, fps: fps)
+            // 待っているあいだに次の変更が来ていたら、古い結果は使わない
+            if Task.isCancelled { return }
             let item = AVPlayerItem(asset: result.asset)
             item.videoComposition = result.videoComposition
             item.audioMix = result.audioMix
             let wasPlaying = isPlaying
-            let time = currentTime
+            let time = min(currentTime, result.duration.seconds)
             built = result
             player.replaceCurrentItem(with: item)
             await player.seek(to: CMTime(seconds: time, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
@@ -161,6 +191,12 @@ public final class EditorModel: ObservableObject {
         } catch {
             notice = L("プレビューを準備できませんでした: \(error.localizedDescription)", "Could not prepare the preview: \(error.localizedDescription)")
         }
+    }
+
+    /// 表示言語が変わったとき、映像の中の文言（マウス操作の表示など）を作り直す
+    func refreshLabels() {
+        box.state = RenderState(manifest: manifest, events: events, directory: url)
+        refreshFrame()
     }
 
     /// 止まっているときに、今のフレームを描き直させる
@@ -179,46 +215,13 @@ public final class EditorModel: ObservableObject {
 
     private func tick(_ t: Double) {
         guard t.isFinite else { return }
-        if !isSeeking, pendingSeek == nil, abs(t - currentTime) > 0.001 { currentTime = t }
-        if isPlaying { followEdits(at: t) }
-    }
-
-    /// トリム・カット・早送りの対応
-    var timeMap: TimeMap { box.state.timeMap }
-
-    /// 再生中、カットした場所を飛ばし、早送りの区間を速く（音なしで）再生する。
-    /// プレビューの時間軸は元の録画のままなので、ここで書き出し後の見え方に合わせる
-    private func followEdits(at t: Double) {
-        guard isPlaying, !isSeeking, pendingSeek == nil else { return }
-        switch timeMap.playback(at: t) {
-        case .end:
-            stopPlayback()
-        case .skip(let to):
-            seek(to: to)
-        case .play(let rate, _):
-            if abs(Double(player.rate) - rate) > 0.01 { player.rate = Float(rate) }
-            player.isMuted = rate != 1
-        }
+        if !isSeeking, pendingSeek == nil, abs(t - currentTime) > 0.001 { currentTime = min(max(0, t), duration) }
+        if isPlaying, t >= duration - 0.01 { stopPlayback() }
     }
 
     private func stopPlayback() {
         player.pause()
-        player.isMuted = false
         isPlaying = false
-    }
-
-    /// 区間の境目ちょうどで速さを切り替えられるよう、境目の時刻を見張る
-    private func updateBoundaries() {
-        if let boundaryObserver { player.removeTimeObserver(boundaryObserver) }
-        boundaryObserver = nil
-        let times = timeMap.boundaries.filter { $0 > 0.01 }.map { NSValue(time: CMTime(seconds: $0, preferredTimescale: 600)) }
-        guard !times.isEmpty else { return }
-        boundaryObserver = player.addBoundaryTimeObserver(forTimes: times, queue: .main) { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.followEdits(at: self.player.currentTime().seconds)
-            }
-        }
     }
 
     func togglePlay() {
@@ -226,19 +229,22 @@ public final class EditorModel: ObservableObject {
             stopPlayback()
             return
         }
-        if currentTime >= manifest.trimEnd - 0.05 || currentTime < manifest.trimStart {
-            seek(to: manifest.trimStart)
-        }
+        if currentTime >= duration - 0.05 { seek(to: 0) }
         player.play()
         isPlaying = true
-        followEdits(at: currentTime)
     }
 
+    /// タイムライン上の時刻に移動する
     func seek(to time: Double) {
         let t = min(max(0, time), duration)
         currentTime = t
         pendingSeek = t
         if !isSeeking { performSeek() }
+    }
+
+    /// 元の録画の時刻に移動する（字幕やズームの位置へ）
+    func seek(toSource time: Double) {
+        seek(to: timeMap.output(source: time))
     }
 
     private func performSeek() {
@@ -258,6 +264,55 @@ public final class EditorModel: ObservableObject {
         seek(to: currentTime + delta)
     }
 
+    // MARK: - 取り消す・やり直す
+
+    var canUndo: Bool { !undoStack.isEmpty }
+    var canRedo: Bool { !redoStack.isEmpty }
+
+    /// 変更前の内容を取っておく。スライダーやドラッグの途中の変更は、1 回の操作にまとめる
+    private func recordUndo(_ old: ProjectManifest) {
+        guard !isRestoring, !undoSuspended else { return }
+        let now = Date()
+        if undoStack.isEmpty || now.timeIntervalSince(lastChangeAt) > 0.6 {
+            undoStack.append(old)
+            if undoStack.count > 100 { undoStack.removeFirst() }
+        }
+        lastChangeAt = now
+        if !redoStack.isEmpty { redoStack = [] }
+    }
+
+    /// 次の変更を、直前の変更とまとめずに、別の操作として記録させる
+    private func beginUndoStep() {
+        lastChangeAt = .distantPast
+    }
+
+    func undo() {
+        guard let previous = undoStack.popLast() else { return }
+        redoStack.append(manifest)
+        restore(previous)
+    }
+
+    func redo() {
+        guard let next = redoStack.popLast() else { return }
+        undoStack.append(manifest)
+        restore(next)
+    }
+
+    private func restore(_ snapshot: ProjectManifest) {
+        var snapshot = snapshot
+        // 自動で調べた人物の範囲は、取り消しで失わない
+        if snapshot.camera.personBox == nil { snapshot.camera.personBox = manifest.camera.personBox }
+        isRestoring = true
+        manifest = snapshot
+        isRestoring = false
+        lastChangeAt = .distantPast
+        // 無くなったものの選択は外す
+        if let id = selectedItemID, !manifest.timeline.contains(where: { $0.id == id }) { selectedItemID = nil }
+        if let id = selectedZoomID, !manifest.zoom.segments.contains(where: { $0.id == id }) { selectedZoomID = nil }
+        if let id = selectedCaptionID, !manifest.captions.segments.contains(where: { $0.id == id }) { selectedCaptionID = nil }
+        if currentTime > duration { seek(to: duration) }
+    }
+
     // MARK: - 切り抜きワイプ
 
     /// カメラ映像を調べて、人物がふだん映っている範囲を設定に入れる。切り抜きはこの範囲を基準に置く。
@@ -273,116 +328,121 @@ public final class EditorModel: ObservableObject {
             self.isMeasuringPerson = false
             self.personMeasured = true
             if let box {
+                // 自動で入る値なので、取り消しの対象にしない
+                self.undoSuspended = true
                 self.manifest.camera.personBox = box
+                self.undoSuspended = false
             } else if force {
                 self.notice = L("カメラ映像から人物を検出できませんでした。", "No person was detected in the camera video.")
             }
         }
     }
 
-    // MARK: - カット・早送り
-
-    var selectedEdit: TimeEdit? {
-        manifest.edits.ranges.first { $0.id == selectedEditID }
-    }
-
-    /// 選んでいる範囲をカット（rate が nil）または早送りにする
-    func applyEdit(rate: Double?) {
-        guard let range = selection, range.upperBound - range.lowerBound >= EditSettings.minimumLength else { return }
-        if rate == nil, !canRemove(range) { return }
-        let edit = TimeEdit(start: range.lowerBound, end: range.upperBound, kind: rate == nil ? .cut : .speed, rate: rate ?? 4)
-        manifest.edits.add(edit)
-        selection = nil
-        selectedEditID = edit.id
-        selectedZoomID = nil
-    }
-
-    /// 選んでいる区間の種類を変える
-    func changeSelectedEdit(rate: Double?) {
-        guard let index = manifest.edits.ranges.firstIndex(where: { $0.id == selectedEditID }) else { return }
-        let edit = manifest.edits.ranges[index]
-        if rate == nil, edit.kind != .cut, !canRemove(edit.start...edit.end) { return }
-        manifest.edits.ranges[index].kind = rate == nil ? .cut : .speed
-        if let rate { manifest.edits.ranges[index].rate = rate }
-    }
-
-    /// 選んでいるカット・早送りを取り消して、元の映像に戻す
-    func removeSelectedEdit() {
-        guard let id = selectedEditID else { return }
-        manifest.edits.ranges.removeAll { $0.id == id }
-        selectedEditID = nil
-    }
-
-    /// 再生位置をトリムの始まり・終わりにする
-    func trimStartHere() {
-        let t = min(currentTime, manifest.trimEnd - 0.2)
-        manifest.trim.start = max(0, t)
-    }
-
-    func trimEndHere() {
-        let t = max(currentTime, manifest.trimStart + 0.2)
-        manifest.trim.end = t >= duration - 0.01 ? nil : t
-    }
-
-    /// レーザーツール。その時刻でクリップを分割する
-    func split(at time: Double) {
-        let limit = EditSettings.minimumLength
-        guard time > manifest.trimStart + limit, time < manifest.trimEnd - limit else { return }
-        guard manifest.edits.split(at: time) else { return }
-        selection = nil
-        selectedEditID = nil
-        selectedZoomID = nil
-    }
-
-    /// 分割を取り消して、前後のクリップをつなぐ
-    func removeSplit(_ time: Double) {
-        manifest.edits.splits.removeAll { abs($0 - time) < 1e-6 }
-        selection = nil
-    }
-
-    /// 選択ツール。その時刻にあるクリップを選ぶ。選択中のクリップをもう一度クリックすると解除する
-    func selectClip(at time: Double) {
-        selectedZoomID = nil
-        guard let clip = manifest.edits.clip(at: time, start: manifest.trimStart, end: manifest.trimEnd) else {
-            clearClipSelection()
+    /// 図形ワイプの背景に使う画像を選ぶ。選んだ画像は、縮めてプロジェクトのフォルダにコピーする
+    func chooseCameraBackdrop() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = false
+        panel.message = L("カメラ映像の背景に使用する画像を選択してください。", "Choose an image to use as the camera background.")
+        guard panel.runModal() == .OK, let source = panel.url else { return }
+        let name = "camera-backdrop.jpg"
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 2048,
+        ]
+        guard let input = CGImageSourceCreateWithURL(source as CFURL, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(input, 0, options as CFDictionary),
+              let output = CGImageDestinationCreateWithURL(url.appendingPathComponent(name) as CFURL, UTType.jpeg.identifier as CFString, 1, nil)
+        else {
+            notice = L("画像を読み込めませんでした。", "Could not read the image.")
             return
         }
-        if let id = clip.editID {
-            selection = nil
-            selectedEditID = selectedEditID == id ? nil : id
-        } else {
-            selectedEditID = nil
-            selection = selection == clip.range ? nil : clip.range
+        CGImageDestinationAddImage(output, image, [kCGImageDestinationLossyCompressionQuality: 0.9] as CFDictionary)
+        guard CGImageDestinationFinalize(output) else {
+            notice = L("画像を保存できませんでした。", "Could not save the image.")
+            return
         }
+        beginUndoStep()
+        var camera = manifest.camera
+        camera.backdrop = .image
+        camera.backdropFile = name
+        camera.backdropStamp = Date().timeIntervalSinceReferenceDate
+        manifest.camera = camera
     }
 
-    func clearClipSelection() {
-        selection = nil
-        selectedEditID = nil
+    // MARK: - 選択
+
+    func clearSelection() {
+        selectedItemID = nil
+        selectedZoomID = nil
+        selectedCaptionID = nil
     }
 
-    /// Delete / Backspace。選択中のクリップ（または範囲）を削除する。
-    /// 速度変更の区間は削除に変える。クリップの選択が無ければ、選択中のズームを削除する
+    func selectZoom(_ id: UUID) {
+        selectedItemID = nil
+        selectedCaptionID = nil
+        selectedZoomID = id
+    }
+
+    func selectCaption(_ id: UUID) {
+        selectedItemID = nil
+        selectedZoomID = nil
+        selectedCaptionID = id
+    }
+
+    var hasSelection: Bool {
+        selectedItemID != nil || selectedZoomID != nil || selectedCaptionID != nil
+    }
+
+    /// Delete / Backspace。選択中のものを削除する。
+    /// クリップは同じ長さの空白になり、空白は取り除かれて後ろが前に詰まる
     func deleteSelection() {
-        if let edit = selectedEdit {
-            if edit.kind == .speed { changeSelectedEdit(rate: nil) }
-        } else if selection != nil {
-            applyEdit(rate: nil)
-        } else {
+        if let id = selectedItemID {
+            beginUndoStep()
+            if manifest.deleteTimelineItem(id) {
+                selectedItemID = nil
+                if currentTime > duration { seek(to: duration) }
+            } else {
+                notice = L("最後のクリップは削除できません。", "The last remaining clip cannot be deleted.")
+            }
+        } else if selectedZoomID != nil {
             deleteSelectedZoom()
+        } else if let id = selectedCaptionID {
+            deleteCaption(id)
         }
     }
 
-    /// その範囲を削除しても、書き出す映像が残るか。残らないなら知らせて false
-    private func canRemove(_ range: ClosedRange<Double>) -> Bool {
-        var edits = manifest.edits
-        edits.add(TimeEdit(start: range.lowerBound, end: range.upperBound, kind: .cut))
-        let remaining = TimeMap(start: manifest.trimStart, end: manifest.trimEnd, edits: edits.ranges).outputDuration
-        if remaining < 0.2 {
-            notice = L("すべての範囲は削除できません。", "The entire range cannot be deleted.")
-            return false
-        }
-        return true
+    // MARK: - 映像トラック（クリップと空白）
+
+    var selectedItem: TimelineItem? {
+        guard let id = selectedItemID else { return nil }
+        return manifest.timeline.first { $0.id == id }
+    }
+
+    /// レーザーツール。タイムライン上のその時刻で、クリップを分割する
+    func split(at time: Double) {
+        beginUndoStep()
+        guard manifest.splitTimeline(at: time) else { return }
+        clearSelection()
+    }
+
+    /// 選択ツール。タイムライン上のその時刻にあるクリップ・空白を選ぶ。選択中のものをもう一度クリックすると解除する
+    func selectItem(at time: Double) {
+        let id = manifest.timelineItem(at: time)?.item.id
+        let toggledOff = id == selectedItemID
+        clearSelection()
+        if !toggledOff { selectedItemID = id }
+    }
+
+    /// 選択中のクリップの再生速度を変える。再生位置は、同じ場面にとどめる
+    func setSelectedRate(_ rate: Double) {
+        guard let item = selectedItem, item.isClip, item.rate != rate else { return }
+        let source = sourceTime
+        let insideClip = timeMap.visibleSource(output: currentTime) != nil
+        beginUndoStep()
+        manifest.setTimelineRate(rate, for: item.id)
+        if insideClip { seek(toSource: source) }
     }
 
     // MARK: - ズーム
@@ -391,20 +451,24 @@ public final class EditorModel: ObservableObject {
         manifest.zoom.segments.firstIndex { $0.id == selectedZoomID }
     }
 
+    /// タイムライン上のその時刻に、ズームを追加する
     func addZoom(at time: Double) {
-        let start = min(max(0, time), max(0, duration - 0.5))
-        let end = min(duration, start + 3)
+        let limit = sourceDuration
+        let start = min(max(0, timeMap.source(output: time)), max(0, limit - 0.5))
+        let end = min(limit, start + 3)
         let cursor = events.cursorPosition(at: start)
         let cx = min(max(cursor?.x ?? 0.5, 0), 1)
         let cy = min(max(cursor?.y ?? 0.5, 0), 1)
         let segment = ZoomSegment(start: start, end: end, scale: manifest.zoom.auto.scale, centerX: cx, centerY: cy, auto: false)
+        beginUndoStep()
         manifest.zoom.segments.append(segment)
         manifest.zoom.segments.sort { $0.start < $1.start }
-        selectedZoomID = segment.id
+        selectZoom(segment.id)
     }
 
     func deleteSelectedZoom() {
         guard let id = selectedZoomID else { return }
+        beginUndoStep()
         manifest.zoom.segments.removeAll { $0.id == id }
         selectedZoomID = nil
     }
@@ -412,13 +476,15 @@ public final class EditorModel: ObservableObject {
     /// 自動ズームを作り直す。手で作った区間は残し、それと重なる自動区間は捨てる
     func regenerateAutoZoom() {
         let manual = manifest.zoom.segments.filter { !$0.auto }
-        let generated = AutoZoom.generate(events: events, duration: duration, params: manifest.zoom.auto, transition: manifest.zoom.transition)
+        let generated = AutoZoom.generate(events: events, duration: sourceDuration, params: manifest.zoom.auto, transition: manifest.zoom.transition)
             .filter { g in !manual.contains { $0.start < g.end && g.start < $0.end } }
+        beginUndoStep()
         manifest.zoom.segments = (manual + generated).sorted { $0.start < $1.start }
         if let id = selectedZoomID, !manifest.zoom.segments.contains(where: { $0.id == id }) { selectedZoomID = nil }
     }
 
     func clearZoom() {
+        beginUndoStep()
         manifest.zoom.segments = []
         selectedZoomID = nil
     }
@@ -427,7 +493,7 @@ public final class EditorModel: ObservableObject {
     func setZoomCenter(previewFraction p: CGPoint) {
         guard let index = selectedZoomIndex else { return }
         let layout = FrameLayout(canvas: previewCanvas, source: manifest.media.size, settings: manifest.canvas)
-        let crop = box.state.zoom.state(at: currentTime).cropRect
+        let crop = box.state.zoom.state(at: sourceTime).cropRect
         guard let source = layout.sourcePoint(canvasFraction: p, crop: crop) else { return }
         manifest.zoom.segments[index].centerX = min(max(source.x, 0), 1)
         manifest.zoom.segments[index].centerY = min(max(source.y, 0), 1)
@@ -477,7 +543,24 @@ public final class EditorModel: ObservableObject {
         busy = nil
     }
 
+    var selectedCaptionIndex: Int? {
+        manifest.captions.segments.firstIndex { $0.id == selectedCaptionID }
+    }
+
+    /// タイムライン上のその時刻に、字幕を追加する
+    func addCaption(at time: Double) {
+        let limit = sourceDuration
+        let start = min(max(0, timeMap.source(output: time)), max(0, limit - 0.5))
+        let caption = CaptionSegment(start: start, end: min(limit, start + 2), text: L("字幕", "Caption"))
+        beginUndoStep()
+        manifest.captions.segments.append(caption)
+        manifest.captions.segments.sort { $0.start < $1.start }
+        manifest.captions.enabled = true
+        selectCaption(caption.id)
+    }
+
     func deleteCaption(_ id: UUID) {
+        beginUndoStep()
         manifest.captions.segments.removeAll { $0.id == id }
         if selectedCaptionID == id { selectedCaptionID = nil }
     }

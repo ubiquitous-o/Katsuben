@@ -13,12 +13,7 @@ final class KatsubenInstruction: NSObject, AVVideoCompositionInstructionProtocol
     let screenTrackID: CMPersistentTrackID
     let cameraTrackID: CMPersistentTrackID?
     let box: RenderStateBox
-    /// true なら、合成の時刻はカット・早送りを反映した後の時刻（書き出し）。
-    /// false なら元の録画の時刻（編集画面のプレビュー）
-    let usesOutputTime: Bool
-
-    init(timeRange: CMTimeRange, screenTrackID: CMPersistentTrackID, cameraTrackID: CMPersistentTrackID?, box: RenderStateBox, usesOutputTime: Bool = false) {
-        self.usesOutputTime = usesOutputTime
+    init(timeRange: CMTimeRange, screenTrackID: CMPersistentTrackID, cameraTrackID: CMPersistentTrackID?, box: RenderStateBox) {
         self.timeRange = timeRange
         self.screenTrackID = screenTrackID
         self.cameraTrackID = cameraTrackID
@@ -69,10 +64,14 @@ final class KatsubenCompositor: NSObject, AVVideoCompositing, @unchecked Sendabl
                 .map { CIImage(cvPixelBuffer: $0) }
             let size = request.renderContext.size
             let state = instruction.box.state
-            // 字幕・ズーム・入力イベントは元の録画の時刻で持っている
-            let seconds = request.compositionTime.seconds
-            let time = instruction.usesOutputTime ? state.timeMap.source(output: seconds) : seconds
-            let image = renderer.render(screen: screen, camera: camera, time: time, state: state, canvas: size)
+            // 合成の時刻は編集後の時刻。字幕・ズーム・入力イベントは元の録画の時刻で持っているので読み替える。
+            // 空白の中では何も映さない（黒）
+            let image: CIImage
+            if let time = state.timeMap.visibleSource(output: request.compositionTime.seconds) {
+                image = renderer.render(screen: screen, camera: camera, time: time, state: state, canvas: size)
+            } else {
+                image = CIImage(color: .black).cropped(to: CGRect(origin: .zero, size: size))
+            }
             Self.context.render(image, to: output, bounds: CGRect(origin: .zero, size: size), colorSpace: Self.outputColorSpace)
             request.finish(withComposedVideoFrame: output)
         }
