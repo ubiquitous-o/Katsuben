@@ -50,6 +50,58 @@ func rateLabel(_ rate: Double) -> String { String(format: "×%g", rate) }
 
 func percent(_ v: Double) -> String { "\(Int((v * 100).rounded()))%" }
 
+/// 幅を指定できるプルダウン。
+/// SwiftUI の Picker は、いちばん長い選択肢に合わせた幅にしかならず、並べると幅がそろわない。
+/// これは置いた場所の幅いっぱいに広がり、収まらない名前は末尾を省略する
+struct PopUpPicker<Value: Hashable>: NSViewRepresentable {
+    /// 画面には出さない名前（VoiceOver が読み上げる）
+    let label: String
+    @Binding var selection: Value
+    let items: [(value: Value, title: String)]
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSPopUpButton {
+        let button = NSPopUpButton(frame: .zero, pullsDown: false)
+        button.target = context.coordinator
+        button.action = #selector(Coordinator.changed(_:))
+        button.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        (button.cell as? NSPopUpButtonCell)?.lineBreakMode = .byTruncatingTail
+        return button
+    }
+
+    func updateNSView(_ button: NSPopUpButton, context: Context) {
+        context.coordinator.parent = self
+        let titles = items.map(\.title)
+        if button.itemTitles != titles {
+            button.removeAllItems()
+            // addItems(withTitles:) は同じ名前をまとめてしまう。同じ名前の機器が 2 つあっても、両方出す
+            for title in titles { button.menu?.addItem(withTitle: title, action: nil, keyEquivalent: "") }
+        }
+        button.selectItem(at: items.firstIndex { $0.value == selection } ?? -1)
+        button.setAccessibilityLabel(label)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSPopUpButton, context: Context) -> CGSize? {
+        let fit = nsView.fittingSize
+        return CGSize(width: proposal.width ?? fit.width, height: fit.height)
+    }
+
+    @MainActor
+    final class Coordinator: NSObject {
+        var parent: PopUpPicker
+
+        init(_ parent: PopUpPicker) { self.parent = parent }
+
+        @objc func changed(_ sender: NSPopUpButton) {
+            let index = sender.indexOfSelectedItem
+            guard parent.items.indices.contains(index) else { return }
+            parent.selection = parent.items[index].value
+        }
+    }
+}
+
 /// カメラのライブプレビュー
 struct CameraPreview: NSViewRepresentable {
     let session: AVCaptureSession

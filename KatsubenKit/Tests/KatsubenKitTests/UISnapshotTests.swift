@@ -147,6 +147,39 @@ final class UISnapshotTests: XCTestCase {
         XCTAssertEqual(place.center, CGPoint(x: 1920 + 2560 - 180, y: 180))
     }
 
+    /// 録画前の画面の、収録の設定。プルダウンの幅と左端がそろっているかを見る
+    func testRecordingOptionsSnapshot() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard env["KATSUBEN_TEST_UI"] == "1", let outPath = env["KATSUBEN_TEST_OUT"] else {
+            throw XCTSkip("KATSUBEN_TEST_UI と KATSUBEN_TEST_OUT が無い")
+        }
+        let before = LanguageSettings.current
+        defer { LanguageSettings.shared.override(before) }
+
+        let microphones = [CaptureDevice(id: "a", name: "Blue Snowball"), CaptureDevice(id: "b", name: "MacBook Pro のマイク")]
+        // 幅に収まらない名前は、末尾を省略する
+        let cameras = [CaptureDevice(id: "c", name: "Anker PowerConf C200"), CaptureDevice(id: "d", name: "とても長い名前の外付けカメラ（USB 接続・広角）")]
+        for language in [Language.ja, .en] {
+            LanguageSettings.shared.override(language)
+            func grid(camera: String, keyMode: KeyRecordMode, needsPermission: Bool) -> some View {
+                RecordingOptionsGrid(
+                    micID: .constant("a"), cameraID: .constant(camera), keyMode: .constant(keyMode), fps: .constant(60),
+                    systemAudio: .constant(true), showsCursor: .constant(true),
+                    microphones: microphones, cameras: cameras,
+                    needsInputPermission: needsPermission, requestInputPermission: {}
+                )
+            }
+            let view = VStack(alignment: .leading, spacing: 24) {
+                grid(camera: "c", keyMode: .all, needsPermission: false)
+                grid(camera: "d", keyMode: .shortcuts, needsPermission: true)
+            }
+            .padding(18)
+            .frame(width: 640, height: 250, alignment: .topLeading)
+            .background(Color(nsColor: .windowBackgroundColor))
+            try snapshot(view, size: CGSize(width: 640, height: 250), to: URL(fileURLWithPath: outPath).appendingPathComponent("ui-recording-options-\(language.rawValue).png"))
+        }
+    }
+
     private func snapshot<V: View>(_ view: V, size: CGSize, to url: URL) throws {
         let host = NSHostingView(rootView: view)
         host.frame = CGRect(origin: .zero, size: size)
