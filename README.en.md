@@ -117,47 +117,6 @@ cd KatsubenKit && swift test
 
 The tests verify compositing and export with generated footage. Screen recording permission is not needed.
 
-## Permissions (Privacy & Security)
-
-| Permission | Used for | Without it |
-|---|---|---|
-| Screen & System Audio Recording | Recording | Recording is not possible |
-| Input Monitoring | Recording keystrokes | Only mouse activity is recorded |
-| Camera | Recording the camera overlay | Records without the camera |
-| Microphone | Recording your voice | Records without the microphone |
-
-### Development note: permissions stop working after a rebuild
-
-The default signature is ad hoc. It builds without a certificate, but macOS treats every build as a different app, so granted permissions stop working. The switch in System Settings may still look on even though it has no effect.
-
-There are two ways to deal with this.
-
-**1. Sign with a local certificate (recommended; permissions persist across rebuilds)**
-
-1. In Keychain Access, choose Certificate Assistant > Create a Certificate…, and set the name to `Katsuben Local Signing`, the identity type to Self-Signed Root, and the certificate type to Code Signing
-2. Create `Config/Local.xcconfig` with the following line (this file is not tracked by git)
-
-```
-CODE_SIGN_IDENTITY = Katsuben Local Signing
-```
-
-3. Build. The first build asks for keychain access; choose Always Allow
-4. The first time only, reset the existing permissions with the commands below and grant them again
-
-Signing is configured in [Config/Signing.xcconfig](Config/Signing.xcconfig). If `Config/Local.xcconfig` exists, its value is used; otherwise the build is ad hoc signed. To use an Apple Developer certificate, put its name in the same file.
-
-**2. Reset and re-grant permissions after each build**
-
-```bash
-tccutil reset ScreenCapture dev.katsuben.Katsuben
-```
-
-If keystrokes are not recorded, reset Input Monitoring the same way.
-
-```bash
-tccutil reset ListenEvent dev.katsuben.Katsuben
-```
-
 ## Project layout
 
 ```
@@ -175,8 +134,6 @@ KatsubenKit/             All logic and UI (Swift package)
     UI/                  Recording screen, editor, settings
     Resources/           License documents shown in the app
   Tests/
-docs/
-  distribution-checklist.md   Checklist before distribution (Japanese)
 ```
 
 - **Icon**: Xcode can use `Design/Katsuben.icon` directly only from Xcode 26. For now, a PNG with the layers flattened is placed in `App/Assets.xcassets/AppIcon.appiconset`. Regenerate the PNGs when the source changes.
@@ -188,4 +145,4 @@ docs/
 
 Katsuben's source code is released under the [MIT License](LICENSE).
 
-For third-party software and models, see [THIRD_PARTY_NOTICES.en.md](KatsubenKit/Sources/KatsubenKit/Resources/THIRD_PARTY_NOTICES.en.md). For the pre-distribution checklist, see [docs/distribution-checklist.md](docs/distribution-checklist.md) (Japanese).
+For third-party software and models, see [THIRD_PARTY_NOTICES.en.md](KatsubenKit/Sources/KatsubenKit/Resources/THIRD_PARTY_NOTICES.en.md).

@@ -115,47 +115,6 @@ cd KatsubenKit && swift test
 
 合成と書き出しを、生成した素材で検証します。画面収録の許可は不要です。
 
-## アクセス許可（プライバシーとセキュリティ）
-
-| 許可 | 用途 | 許可がない場合 |
-|---|---|---|
-| 画面収録とシステムオーディオ録音 | 収録 | 収録不可 |
-| 入力監視 | キー入力の記録 | マウス操作のみ記録 |
-| カメラ | カメラ映像の収録 | カメラ映像なしで収録 |
-| マイク | 音声の収録 | マイクなしで収録 |
-
-### 開発時の注意：再ビルドで許可が無効になる
-
-既定の署名はアドホック署名です。証明書がなくてもビルドできますが、ビルドのたびに macOS が別のアプリとして扱うため、許可が無効になります。システム設定のスイッチがオンに見えても、実際には機能しません。
-
-対処方法は 2 つあります。
-
-**1. ローカル専用の証明書で署名する（推奨。再ビルド後も許可が保持されます）**
-
-1. 「キーチェーンアクセス」のメニュー「証明書アシスタント」>「証明書を作成…」を選択し、名前を `Katsuben Local Signing`、固有名のタイプを「自己署名ルート」、証明書のタイプを「コード署名」に設定
-2. `Config/Local.xcconfig` を作成し、次の 1 行を記述（このファイルは git の管理対象外）
-
-```
-CODE_SIGN_IDENTITY = Katsuben Local Signing
-```
-
-3. ビルドを実行。初回はキーチェーンの確認が表示されるため、「常に許可」を選択
-4. 初回のみ、後述のコマンドで既存の許可をリセットし、許可し直す
-
-署名の設定は [Config/Signing.xcconfig](Config/Signing.xcconfig) にあります。`Config/Local.xcconfig` が存在する場合はその値を使用し、存在しない場合はアドホック署名になります。Apple Developer の証明書を使用する場合は、同じファイルにその名前を記述します。
-
-**2. ビルドのたびに許可をリセットして許可し直す**
-
-```bash
-tccutil reset ScreenCapture dev.katsuben.Katsuben
-```
-
-キー入力が記録されない場合は、入力監視も同様にリセットします。
-
-```bash
-tccutil reset ListenEvent dev.katsuben.Katsuben
-```
-
 ## 構成
 
 ```
@@ -173,8 +132,6 @@ KatsubenKit/             すべての処理と画面（Swift パッケージ）
     UI/                  収録画面、編集画面、設定
     Resources/           アプリ内で表示するライセンス文書
   Tests/
-docs/
-  distribution-checklist.md   配布前の確認事項
 ```
 
 - **アイコン**：`Design/Katsuben.icon` を Xcode が直接扱えるのは Xcode 26 以降です。現在は、レイヤーを 1 枚に統合した PNG を `App/Assets.xcassets/AppIcon.appiconset` に配置しています。元データを変更した場合は、PNG も再生成してください。
@@ -186,4 +143,4 @@ docs/
 
 Katsuben のソースコードは [MIT License](LICENSE) で公開しています。
 
-使用している第三者のソフトウェアとモデルについては [THIRD_PARTY_NOTICES.md](KatsubenKit/Sources/KatsubenKit/Resources/THIRD_PARTY_NOTICES.md) を、配布前の確認事項については [docs/distribution-checklist.md](docs/distribution-checklist.md) を参照してください。
+使用している第三者のソフトウェアとモデルについては [THIRD_PARTY_NOTICES.md](KatsubenKit/Sources/KatsubenKit/Resources/THIRD_PARTY_NOTICES.md) を参照してください。

@@ -1,7 +1,7 @@
 import Foundation
 
 /// 合成した声を動画に使うときの利用条件。編集画面と書き出し画面に出す。
-/// 内容の根拠と確認日は docs/voice-licenses.md にまとめてある。
+/// 内容の根拠と確認日は Resources/THIRD_PARTY_NOTICES.md（英語版は THIRD_PARTY_NOTICES.en.md）にまとめてある。
 public struct VoiceTerms: Equatable, Sendable {
     public enum Level: Sendable {
         /// クレジット表記が必須
