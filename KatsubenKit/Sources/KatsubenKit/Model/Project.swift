@@ -384,8 +384,8 @@ public struct VoiceSettings: Codable, Equatable, Sendable {
     public var mode: VoiceMode = .original
     public var engine: VoiceEngineKind = .voicevox
     public var voicevoxURL: String = "http://127.0.0.1:50021"
-    public var voicevoxSpeaker: Int = 46
-    public var voicevoxSpeakerName: String = "小夜/SAYO（ノーマル）"
+    public var voicevoxSpeaker: Int = 48
+    public var voicevoxSpeakerName: String = "ナースロボ＿タイプＴ（楽々）"
     public var qwenSpeaker: String = "ono-anna"
     public var speed: Double = 1.0
     public var volume: Double = 1.0

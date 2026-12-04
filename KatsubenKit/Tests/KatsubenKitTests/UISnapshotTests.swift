@@ -74,6 +74,53 @@ final class UISnapshotTests: XCTestCase {
         }
     }
 
+    /// 録画開始のカウントダウンを画像に描き出す（動きの終わった状態）
+    func testCountdownSnapshot() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard env["KATSUBEN_TEST_UI"] == "1", let outPath = env["KATSUBEN_TEST_OUT"] else {
+            throw XCTSkip("KATSUBEN_TEST_UI と KATSUBEN_TEST_OUT が無い")
+        }
+        let side = CountdownBadge.canvas
+        let strip = HStack(spacing: 0) {
+            ForEach([3, 2, 1], id: \.self) { CountdownBadge(number: $0, settled: true) }
+        }
+        .frame(width: side * 3, height: side)
+        .background(Color(white: 0.75))
+        try snapshot(strip, size: CGSize(width: side * 3, height: side), to: URL(fileURLWithPath: outPath).appendingPathComponent("ui-countdown.png"))
+
+        // 丸が操作パネルへ変わる途中を、1 枚に重ねて描く
+        let canvas = CGSize(width: 900, height: 520)
+        let from = CGPoint(x: 450, y: 380)
+        let to = CGRect(x: 450 - RecordingHUD.size.width / 2, y: 12, width: RecordingHUD.size.width, height: RecordingHUD.size.height)
+        let landing = ZStack {
+            ForEach([0.0, 0.3, 0.6, 0.85, 1.0], id: \.self) { CountdownLandingShape(progress: $0, from: from, to: to) }
+        }
+        .frame(width: canvas.width, height: canvas.height)
+        .background(Color(white: 0.75))
+        try snapshot(landing, size: canvas, to: URL(fileURLWithPath: outPath).appendingPathComponent("ui-countdown-landing.png"))
+    }
+
+    /// カウントダウンと操作パネルを置く場所の計算
+    func testCountdownPlacement() {
+        // 2 枚目の画面（主画面の右）にあるウィンドウ。画面の座標は左下原点
+        let screen = CGRect(x: 1920, y: 0, width: 2560, height: 1440)
+        let visible = CGRect(x: 1920, y: 0, width: 2560, height: 1415)
+        var place = CountdownPlacement(target: CGRect(x: 2200, y: 300, width: 1000, height: 600), screenFrame: screen, visibleFrame: visible)
+        // 丸は録画対象の中央
+        XCTAssertEqual(place.center, CGPoint(x: 2700, y: 600))
+        // 操作パネルは、その画面の上端の中央
+        XCTAssertEqual(place.hudFrame, CGRect(x: 1920 + 1280 - 125, y: 1415 - 52 - 12, width: 250, height: 52))
+        // 画面を覆うパネルの中では、左上が原点
+        XCTAssertEqual(place.local(place.center), CGPoint(x: 780, y: 840))
+        XCTAssertEqual(place.local(place.hudFrame), CGRect(x: 1155, y: 37, width: 250, height: 52))
+        // 画面そのものを録るときは、画面の中央
+        place = CountdownPlacement(target: screen, screenFrame: screen, visibleFrame: visible)
+        XCTAssertEqual(place.center, CGPoint(x: 3200, y: 720))
+        // 対象が画面の端からはみ出していても、丸は画面の中に出す
+        place = CountdownPlacement(target: CGRect(x: 4300, y: -200, width: 400, height: 300), screenFrame: screen, visibleFrame: visible)
+        XCTAssertEqual(place.center, CGPoint(x: 1920 + 2560 - 180, y: 180))
+    }
+
     private func snapshot<V: View>(_ view: V, size: CGSize, to url: URL) throws {
         let host = NSHostingView(rootView: view)
         host.frame = CGRect(origin: .zero, size: size)

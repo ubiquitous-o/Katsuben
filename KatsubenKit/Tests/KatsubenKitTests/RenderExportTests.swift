@@ -390,8 +390,8 @@ final class RenderExportTests: XCTestCase {
 
         var voice = VoiceSettings()
         XCTAssertEqual(voice.engine, .voicevox)
-        XCTAssertEqual(voice.voicevoxSpeaker, 46)
-        XCTAssertEqual(voice.terms.credit, "VOICEVOX:小夜/SAYO")
+        XCTAssertEqual(voice.voicevoxSpeaker, 48)
+        XCTAssertEqual(voice.terms.credit, "VOICEVOX:ナースロボ＿タイプＴ")
         XCTAssertEqual(voice.terms.level, .creditRequired)
         XCTAssertFalse(voice.usesCharacterVoice)
 
@@ -421,11 +421,11 @@ final class RenderExportTests: XCTestCase {
         manifest.voice.mode = .character
         manifest.voice.clips = [VoiceClip(captionID: UUID(), file: "a.wav", duration: 1, text: "a", signature: manifest.voice.signature)]
         XCTAssertNil(manifest.creditText)
-        XCTAssertEqual(manifest.automaticCreditText, "VOICEVOX:小夜/SAYO")
+        XCTAssertEqual(manifest.automaticCreditText, "VOICEVOX:ナースロボ＿タイプＴ")
 
         // トグルを入れると入る
         manifest.credit.enabled = true
-        XCTAssertEqual(manifest.creditText, "VOICEVOX:小夜/SAYO")
+        XCTAssertEqual(manifest.creditText, "VOICEVOX:ナースロボ＿タイプＴ")
 
         // クレジットが要らない声では入らない。自分で文面を書けば入る
         manifest.voice.engine = .qwen
