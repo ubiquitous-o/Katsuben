@@ -43,4 +43,77 @@ public struct AvatarModelRequest: Sendable, Equatable {
 /// 描き終えたら、背景が透明な絵を completion に渡す（描けなければ nil。どのスレッドから呼んでもよい）
 public protocol AvatarModelSource: AnyObject, Sendable {
     func render(_ request: AvatarModelRequest, completion: @escaping @Sendable (CIImage?) -> Void)
+    /// 表示範囲（幅 width、高さ height のピクセル）の外に足す余白。腕を広げたり上げたりしても切れない大きさ。
+    /// モデルの体つき（腕の長さ、体の幅、頭の大きさ）で変わるので、モデルが決める
+    func padding(zoom: Double, width: Int, height: Int) -> (side: Int, top: Int)
+}
+
+public extension AvatarModelSource {
+    /// 体つきがわからないときは、人の体のおおよその寸法から決める
+    func padding(zoom: Double, width: Int, height: Int) -> (side: Int, top: Int) {
+        FrameRenderer.avatarModelPadding(zoom: zoom, width: width, height: height)
+    }
+}
+
+/// 読み込んだ 3D モデルの寸法。映す範囲と、その外に足す余白を決めるのに使う。高さと距離は、モデルの座標での値
+public struct AvatarModelGeometry: Sendable, Equatable {
+    /// 足もと、頭のてっぺん、腰、胸、首の高さ
+    public var floor: Float
+    public var top: Float
+    public var hips: Float
+    public var chest: Float
+    public var neck: Float
+    /// 体の中心から、横へ届くいちばん遠い距離（腕を真横に伸ばした指先、または体・髪・尾の端）
+    public var reachSide: Float
+    /// 届くいちばん高い所（腕を真上に伸ばした指先、または頭・耳・髪の上の端）
+    public var reachTop: Float
+
+    public init(floor: Float, top: Float, hips: Float, chest: Float, neck: Float, reachSide: Float, reachTop: Float) {
+        self.floor = floor
+        self.top = top
+        self.hips = hips
+        self.chest = chest
+        self.neck = neck
+        self.reachSide = reachSide
+        self.reachTop = reachTop
+    }
+
+    /// 映す範囲の下の端。寄り具合 0 で足もと、0.5 で腰、0.75 で胸、1 であごの下
+    public func lowerEdge(_ zoom: Double) -> Float {
+        let height = top - floor
+        let stops: [(Float, Float)] = [
+            (0, floor - height * 0.02),
+            (0.5, hips - height * 0.04),
+            (0.75, chest + (neck - chest) * 0.1),
+            (1, neck + (top - neck) * 0.12),
+        ]
+        let z = Float(min(max(zoom, 0), 1))
+        for (a, b) in zip(stops, stops.dropFirst()) where z <= b.0 {
+            return a.1 + (b.1 - a.1) * (z - a.0) / (b.0 - a.0)
+        }
+        return stops[stops.count - 1].1
+    }
+
+    /// 映す範囲の上の端。頭の上に、少しすき間を空ける
+    public func upperEdge(_ zoom: Double) -> Float {
+        top + (top - lowerEdge(zoom)) * 0.06
+    }
+
+    /// 描く絵の 1 辺の上限（ピクセル）。これを超える注文は、描けない
+    public static let maximumSide = 8192
+
+    /// 表示範囲の外に足す余白。届くいちばん遠い所が、絵の中に収まる大きさ
+    public func padding(zoom: Double, width: Int, height: Int) -> (side: Int, top: Int) {
+        let upper = upperEdge(zoom)
+        let visible = upper - lowerEdge(zoom)
+        guard width > 0, height > 0, visible > 0, visible.isFinite, reachSide.isFinite, reachTop.isFinite else { return (0, 0) }
+        // モデルの座標の 1 が、何ピクセルになるか
+        let scale = Double(height) / Double(visible)
+        let side = Double(reachSide) * scale - Double(width) / 2
+        let top = Double(reachTop - upper) * scale
+        // 描ける大きさに収める（上の余白は、描くときに下にも同じだけ足す）
+        let sideLimit = Double(max(Self.maximumSide - width, 0) / 2)
+        let topLimit = Double(max(Self.maximumSide - height, 0) / 2)
+        return (Int(min(max(side, 0), sideLimit).rounded(.up)), Int(min(max(top, 0), topLimit).rounded(.up)))
+    }
 }

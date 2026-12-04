@@ -489,6 +489,16 @@ final class FrameRenderer {
     }
 
     /// 3D モデルの絵の、表示範囲の外に足す余白（ピクセル）。腕を広げたり上げたりしても切れないようにする。
+    /// 余白は、モデルの体つきからモデルが決める（腕の長いモデル、頭や手の大きいモデルは、広くなる）。
+    /// 画面の外は映らないので、画面の大きさより広くはしない
+    static func avatarModelPadding(model: (any AvatarModelSource)?, zoom: Double, width: Int, height: Int, canvas: CGSize) -> (side: Int, top: Int) {
+        let padding = model?.padding(zoom: zoom, width: width, height: height) ?? avatarModelPadding(zoom: zoom, width: width, height: height)
+        let side = min(max(padding.side, 0), max(Int(canvas.width.rounded(.up)), 0))
+        let top = min(max(padding.top, 0), max(Int(canvas.height.rounded(.up)), 0))
+        return (side, top)
+    }
+
+    /// モデルの体つきがわからないときの余白。
     /// 人の体のおおよその寸法（両腕を広げた幅は身長くらい、上げた手は身長の 1.2 倍くらい）から決める。
     /// 顔に寄った範囲では余白が大きくなりすぎるので、表示範囲の大きさに応じて頭打ちにする
     static func avatarModelPadding(zoom: Double, width: Int, height: Int) -> (side: Int, top: Int) {
@@ -528,7 +538,7 @@ final class FrameRenderer {
         // 速度を変えたクリップは音を消している。口も動かさない
         let voiced = state.timeMap.rate(source: time) == 1
         let track = state.avatar
-        let padding = avatarModelPadding(zoom: settings.zoom, width: size.width, height: size.height)
+        let padding = avatarModelPadding(model: state.avatarModel, zoom: settings.zoom, width: size.width, height: size.height, canvas: canvas)
         return AvatarModelRequest(
             time: time, width: size.width, height: size.height, side: padding.side, top: padding.top, zoom: settings.zoom,
             mouth: voiced ? track.mouthOpenness(at: time) : 0,
@@ -547,11 +557,11 @@ final class FrameRenderer {
 
     /// 3D モデルの絵を、決まった大きさにして置く。体の途中で切れる範囲では、下の端をぼかして消す。
     /// 絵には、表示範囲の外の余白（左右に side ずつ、上に top）が付いている。返す絵の原点は、余白を含めた左下
-    private func placedModel(_ source: CIImage, settings: AvatarSettings, height h: CGFloat) -> (image: CIImage, side: CGFloat)? {
+    private func placedModel(_ source: CIImage, model: (any AvatarModelSource)?, settings: AvatarSettings, height h: CGFloat, canvas: CGSize) -> (image: CIImage, side: CGFloat)? {
         let e = source.extent
         guard e.width > 0, e.height > 0, !e.isInfinite else { return nil }
         let w = (h * AvatarSettings.aspect(zoom: settings.zoom)).rounded()
-        let padding = Self.avatarModelPadding(zoom: settings.zoom, width: Int(w), height: Int(h))
+        let padding = Self.avatarModelPadding(model: model, zoom: settings.zoom, width: Int(w), height: Int(h), canvas: canvas)
         let side = CGFloat(padding.side)
         let rect = CGRect(x: 0, y: 0, width: w + side * 2, height: h + CGFloat(padding.top))
         var placed = fit(source, source: e, into: rect).cropped(to: rect)
@@ -580,7 +590,7 @@ final class FrameRenderer {
         guard h.isFinite, h >= 16, h <= 8192 else { return base }
 
         // 3D モデルは、動きも 3D の側で付けてある。置くだけ
-        if settings.kind == .vrm, let model, let placed = placedModel(model, settings: settings, height: h) {
+        if settings.kind == .vrm, let model, let placed = placedModel(model, model: state.avatarModel, settings: settings, height: h, canvas: layout.canvas) {
             // 置く場所は、表示範囲で決める。余白のぶんは、その外へはみ出す
             let area = CGSize(width: placed.image.extent.width - placed.side * 2, height: h)
             let origin = Self.avatarOrigin(settings: settings, size: area, unit: unit, canvas: layout.canvas)

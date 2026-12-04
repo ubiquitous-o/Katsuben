@@ -78,7 +78,7 @@ final class AvatarMotionPlayer: ObservableObject {
     private func draw(_ clip: AvatarMotionClip) {
         guard !busy, let source else { return }
         busy = true
-        let padding = FrameRenderer.avatarModelPadding(zoom: 0, width: Self.width, height: Self.height)
+        let padding = source.padding(zoom: 0, width: Self.width, height: Self.height)
         var request = AvatarModelRequest(
             time: clock, width: Self.width, height: Self.height, side: padding.side, top: padding.top, zoom: 0,
             mouth: 0, blink: 0, hop: 0, talk: 0, motion: 0.6

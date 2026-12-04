@@ -48,6 +48,8 @@ public enum AvatarModelError: LocalizedError {
 /// 描くのはメインスレッド（RealityKit の決まり）。注文は 1 つずつ順に片づける
 public final class AvatarModel: AvatarModelSource, @unchecked Sendable {
     public let info: AvatarModelInfo
+    /// モデルの寸法。映す範囲と、余白を決めるのに使う
+    public let geometry: AvatarModelGeometry
     private let stage: AvatarStage
 
     @MainActor
@@ -63,12 +65,17 @@ public final class AvatarModel: AvatarModelSource, @unchecked Sendable {
         let loader = try VRMEntityLoader(withData: GLBRepair.aligned(data), rootDirectory: rootDirectory, maxTextureDimension: 2048)
         let entity = try await loader.loadEntity()
         let stage = try AvatarStage(entity: entity, device: device)
-        return AvatarModel(info: Self.info(of: loader.vrm), stage: stage)
+        return AvatarModel(info: Self.info(of: loader.vrm), geometry: stage.geometry, stage: stage)
     }
 
-    private init(info: AvatarModelInfo, stage: AvatarStage) {
+    private init(info: AvatarModelInfo, geometry: AvatarModelGeometry, stage: AvatarStage) {
         self.info = info
+        self.geometry = geometry
         self.stage = stage
+    }
+
+    public func padding(zoom: Double, width: Int, height: Int) -> (side: Int, top: Int) {
+        geometry.padding(zoom: zoom, width: width, height: height)
     }
 
     public func render(_ request: AvatarModelRequest, completion: @escaping @Sendable (CIImage?) -> Void) {
@@ -266,6 +273,8 @@ private final class AvatarStage {
     private let chest: Float
     private let neck: Float
     private let centerX: Float
+    /// 映す範囲と余白を決める寸法
+    let geometry: AvatarModelGeometry
 
     private var jobs: [Job] = []
     private var busy = false
@@ -341,6 +350,31 @@ private final class AvatarStage {
            let b = entity.humanoid.node(for: .rightUpperArm)?.position(relativeTo: nil) {
             shoulderWidth = simd_length(a - b)
         }
+        // どこまで届くかを測る。表示範囲の外に足す余白は、ここから決める。
+        // まず、読み込んだときの姿勢での端（体・髪・耳・尾）。向きを変えると、奥行きも横に出る
+        var reachSide = max(bounds.max.x - centerX, centerX - bounds.min.x, abs(bounds.max.z), abs(bounds.min.z))
+        var reachTop = bounds.max.y
+        for (upper, lower, hand) in [(HumanoidBone.leftUpperArm, HumanoidBone.leftLowerArm, HumanoidBone.leftHand), (.rightUpperArm, .rightLowerArm, .rightHand)] {
+            guard let a = entity.humanoid.node(for: upper)?.position(relativeTo: nil),
+                  let b = entity.humanoid.node(for: lower)?.position(relativeTo: nil)
+            else { continue }
+            let c = entity.humanoid.node(for: hand)?.position(relativeTo: nil) ?? b
+            let arm = simd_length(b - a) + simd_length(c - b)
+            // 手首から先（手のひら・指・手袋）の長さ。読み込んだときの姿勢で、手首より外に出ている分。
+            // 腕を下げた姿勢のモデルでは測れないので、腕の長さからの見積もりを下限にする
+            let extent = a.x >= centerX ? bounds.max.x - centerX : centerX - bounds.min.x
+            let tip = max(extent - abs(c.x - centerX), arm * 0.35)
+            // 腕を真横・真上に伸ばしたときの指先
+            reachSide = max(reachSide, abs(a.x - centerX) + arm + tip)
+            reachTop = max(reachTop, a.y + arm + tip)
+        }
+        // 体のゆれ、弾み、髪や服のゆれのぶんの、ゆとり
+        geometry = AvatarModelGeometry(
+            floor: floor, top: top, hips: hips, chest: chest, neck: neck,
+            reachSide: reachSide * 1.08 + height * 0.05,
+            reachTop: top + (reachTop - top) * 1.08 + height * 0.06
+        )
+
         // 足の長さ
         if let node = entity.humanoid.node(for: .hips) { hipsRest = node.position }
         for (upper, lower, foot) in [(HumanoidBone.leftUpperLeg, HumanoidBone.leftLowerLeg, HumanoidBone.leftFoot), (.rightUpperLeg, .rightLowerLeg, .rightFoot)] {
@@ -662,28 +696,15 @@ private final class AvatarStage {
 
     // MARK: 描画
 
-    /// 映す範囲の下の端（世界での高さ）。寄り具合 0 で足もと、0.5 で腰、0.75 で胸、1 であごの下
-    private func lowerEdge(_ zoom: Double) -> Float {
-        let height = top - floor
-        let stops: [(Float, Float)] = [
-            (0, floor - height * 0.02),
-            (0.5, hips - height * 0.04),
-            (0.75, chest + (neck - chest) * 0.1),
-            (1, neck + (top - neck) * 0.12),
-        ]
-        let z = Float(min(max(zoom, 0), 1))
-        for (a, b) in zip(stops, stops.dropFirst()) where z <= b.0 {
-            return a.1 + (b.1 - a.1) * (z - a.0) / (b.0 - a.0)
-        }
-        return stops[stops.count - 1].1
-    }
+    /// 映す範囲の下の端（世界での高さ）
+    private func lowerEdge(_ zoom: Double) -> Float { geometry.lowerEdge(zoom) }
 
     /// spread は、表示範囲の高さを 1 とした、描く絵の高さ。カメラの位置は変えずに、映す角度だけ広げる
     private func frame(_ request: AvatarModelRequest, spread: Float) {
         let half = Self.fieldOfView / 2 * .pi / 180
         camera.camera.fieldOfViewInDegrees = 2 * atan(tan(half) * max(spread, 1)) * 180 / .pi
         let bottom = lowerEdge(request.zoom)
-        let upper = top + (top - bottom) * 0.06
+        let upper = geometry.upperEdge(request.zoom)
         let visible = upper - bottom
         let distance = visible / 2 / tan(Self.fieldOfView / 2 * .pi / 180)
         let look = SIMD3<Float>(centerX, (upper + bottom) / 2, 0)

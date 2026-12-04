@@ -252,7 +252,7 @@ final class VRMModelTests: XCTestCase {
         let clip = try XCTUnwrap(AvatarMotionLibrary.builtin.first { $0.name == "Wave" })
         let zoom = 0.5, height = 360
         let width = Int((Double(height) * AvatarSettings.aspect(zoom: zoom)).rounded())
-        let padding = FrameRenderer.avatarModelPadding(zoom: zoom, width: width, height: height)
+        let padding = model.padding(zoom: zoom, width: width, height: height)
         func draw(side: Int, top: Int) async throws -> CIImage {
             var image: CIImage?
             for i in 0..<6 {
@@ -618,6 +618,159 @@ final class VRMModelTests: XCTestCase {
         // 標準に戻すと、もとの明るさに戻る
         let again = try await measure(1)
         XCTAssertEqual(again.brightness, standard.brightness, accuracy: 1)
+    }
+
+    /// 絵の、左・右・上の端に、モデルが届いているか（届いていれば、そこで切れている）
+    private func touchesEdges(_ image: CIImage) -> (left: Bool, right: Bool, top: Bool) {
+        let w = Int(image.extent.width), h = Int(image.extent.height)
+        var data = [UInt8](repeating: 0, count: w * h * 4)
+        KatsubenCompositor.context.render(image, toBitmap: &data, rowBytes: w * 4, bounds: image.extent, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+        // 書き出した並びは、上の行が先
+        func opaque(_ x: Int, _ row: Int) -> Bool { data[(row * w + x) * 4 + 3] > 128 }
+        let left = (0..<h).contains { opaque(0, $0) || opaque(1, $0) }
+        let right = (0..<h).contains { opaque(w - 1, $0) || opaque(w - 2, $0) }
+        let top = (0..<w).contains { opaque($0, 0) || opaque($0, 1) }
+        return (left, right, top)
+    }
+
+    /// いろいろな寄り具合と動きで描いて、端で切れた組み合わせを返す
+    private func clippedCases(_ model: AvatarModel, height: Int = 200) async throws -> [String] {
+        var poses: [(name: String, gesture: AvatarMotionPose?, body: AvatarBodyPose?)] = []
+        for clip in AvatarMotionLibrary.builtin + AvatarMotionLibrary.builtinFlipped.filter({ $0.name == "Point" }) {
+            for part in [0.3, 0.5, 0.8] { poses.append(("\(clip.name)@\(part)", clip.pose(at: clip.duration * part), nil)) }
+        }
+        // カメラ映像から動かすときの、いちばん外まで届く姿勢：両腕を真横、真上、斜め上
+        for (name, direction) in [("横", SIMD3<Float>(1, 0, 0)), ("上", SIMD3<Float>(0, 1, 0)), ("斜め上", SIMD3<Float>(0.7071, 0.7071, 0))] {
+            var body = AvatarBodyPose()
+            body.torso = 1
+            body.screenRight = .init(upper: direction, lower: direction, weight: 1, lowerWeight: 1)
+            body.screenLeft = .init(upper: SIMD3(-direction.x, direction.y, 0), lower: SIMD3(-direction.x, direction.y, 0), weight: 1, lowerWeight: 1)
+            poses.append(("腕を\(name)", nil, body))
+        }
+        var clipped: [String] = []
+        for zoom in [0, 0.3, 0.5, 0.75, 1.0] {
+            let width = Int((Double(height) * AvatarSettings.aspect(zoom: zoom)).rounded())
+            let padding = model.padding(zoom: zoom, width: width, height: height)
+            for pose in poses {
+                var image: CIImage?
+                // 動きはなめらかに追いつかせているので、何枚か続けて描く
+                for i in 0..<5 {
+                    var request = AvatarModelRequest(time: 50 + Double(i) / 30, width: width, height: height, side: padding.side, top: padding.top, zoom: zoom, mouth: 0, blink: 0, hop: 0, talk: 1, motion: 1)
+                    request.mode = pose.body == nil ? .auto : .camera
+                    request.gesture = pose.gesture
+                    request.body = pose.body
+                    image = try await render(model, request)
+                }
+                let edges = touchesEdges(try XCTUnwrap(image))
+                if edges.left || edges.right || edges.top {
+                    clipped.append("zoom \(zoom) \(pose.name)：\(edges.left ? "左 " : "")\(edges.right ? "右 " : "")\(edges.top ? "上" : "")（余白 横\(padding.side) 上\(padding.top)）")
+                }
+            }
+        }
+        return clipped
+    }
+
+    /// アプリに入っているサンプルは、どの寄り具合・どの動きでも、余白の端で切れない
+    func testNoClippingForSample() async throws {
+        let model = try await AvatarModel.load(url: try XCTUnwrap(AvatarSample.available.first?.url))
+        let clipped = try await clippedCases(model)
+        XCTAssertTrue(clipped.isEmpty, clipped.joined(separator: "\n"))
+    }
+
+    /// 余白は、モデルの寸法から決まる。腕の長いモデルほど広く、画面の大きさより広くはならない
+    func testPaddingFromGeometry() {
+        // 身長 1.6、腰 0.85、胸 1.15、首 1.35。横に 0.9、上に 2.0 まで届く
+        var g = AvatarModelGeometry(floor: 0, top: 1.6, hips: 0.85, chest: 1.15, neck: 1.35, reachSide: 0.9, reachTop: 2.0)
+        // 全身：映す範囲は -0.032 から 1.6979（1.7299）。高さ 400 ピクセルなら、1 が 231.2 ピクセル
+        let full = g.padding(zoom: 0, width: 220, height: 400)
+        XCTAssertEqual(full.side, Int((0.9 * 400 / 1.72992 - 110).rounded(.up)))
+        XCTAssertEqual(full.top, Int(((2.0 - 1.69792) * 400 / 1.72992).rounded(.up)))
+        // 寄るほど、同じ腕が大きく映るので、余白は広くなる
+        let half = g.padding(zoom: 0.5, width: 360, height: 400)
+        XCTAssertGreaterThan(half.side, full.side)
+        XCTAssertGreaterThan(half.top, full.top)
+        // 腕の長いモデルは、広くなる。届かないモデルは 0
+        var long = g
+        long.reachSide = 1.4
+        XCTAssertGreaterThan(long.padding(zoom: 0, width: 220, height: 400).side, full.side)
+        g.reachSide = 0.2
+        g.reachTop = 1.6
+        XCTAssertEqual(g.padding(zoom: 0, width: 220, height: 400).side, 0)
+        XCTAssertEqual(g.padding(zoom: 0, width: 220, height: 400).top, 0)
+        // 描ける大きさ（1 辺 8192）を超えない。おかしな値でも、壊れない
+        long.reachSide = 500
+        long.reachTop = 500
+        let huge = long.padding(zoom: 1, width: 4000, height: 4000)
+        XCTAssertLessThanOrEqual(4000 + huge.side * 2, AvatarModelGeometry.maximumSide)
+        XCTAssertLessThanOrEqual(4000 + huge.top * 2, AvatarModelGeometry.maximumSide)
+        long.reachSide = .nan
+        XCTAssertEqual(long.padding(zoom: 0, width: 220, height: 400).side, 0)
+        XCTAssertEqual(g.padding(zoom: 0, width: 0, height: 0).side, 0)
+
+        // 画面の外は映らないので、画面の大きさより広くはしない。モデルが無いときは、人の体のおおよその寸法から決める
+        final class Wide: AvatarModelSource, @unchecked Sendable {
+            func render(_ request: AvatarModelRequest, completion: @escaping @Sendable (CIImage?) -> Void) { completion(nil) }
+            func padding(zoom: Double, width: Int, height: Int) -> (side: Int, top: Int) { (5000, 3000) }
+        }
+        let canvas = CGSize(width: 1280, height: 720)
+        let limited = FrameRenderer.avatarModelPadding(model: Wide(), zoom: 0, width: 200, height: 360, canvas: canvas)
+        XCTAssertEqual(limited.side, 1280)
+        XCTAssertEqual(limited.top, 720)
+        let fallback = FrameRenderer.avatarModelPadding(model: nil, zoom: 0, width: 200, height: 360, canvas: canvas)
+        XCTAssertEqual(fallback.side, FrameRenderer.avatarModelPadding(zoom: 0, width: 200, height: 360).side)
+        XCTAssertEqual(fallback.top, FrameRenderer.avatarModelPadding(zoom: 0, width: 200, height: 360).top)
+    }
+
+    /// 手元の VRM を、フォルダごと、いろいろな寄り具合と動きで描く。どのモデルも、表示範囲の外の余白で切れない。
+    /// KATSUBEN_TEST_VRM_DIR（フォルダの場所）を入れたときだけ動く
+    func testNoClippingInFolder() async throws {
+        guard let path = ProcessInfo.processInfo.environment["KATSUBEN_TEST_VRM_DIR"] else {
+            throw XCTSkip("KATSUBEN_TEST_VRM_DIR が無い")
+        }
+        let files = try FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: path), includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension.lowercased() == "vrm" }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        var report: [String] = []
+        for file in files {
+            let model = try await AvatarModel.load(url: file)
+            let clipped = try await clippedCases(model)
+            let g = model.geometry
+            let height = g.top - g.floor
+            report.append(String(format: "%@ %@  横に届く %.2f  上に届く %.2f（身長を 1 として）", file.lastPathComponent, clipped.isEmpty ? "ok" : "\(clipped.count) 件", g.reachSide / height, (g.reachTop - g.floor) / height))
+            report += clipped.map { "    " + $0 }
+            XCTAssertTrue(clipped.isEmpty, "\(file.lastPathComponent)：\(clipped.count) 件で切れる")
+            // 目で確かめるための絵：腰から上で、両腕を真横に。白い枠が表示範囲
+            if let out = ProcessInfo.processInfo.environment["KATSUBEN_TEST_OUT"] {
+                let zoom = 0.5, h = 200
+                let w = Int((Double(h) * AvatarSettings.aspect(zoom: zoom)).rounded())
+                let padding = model.padding(zoom: zoom, width: w, height: h)
+                var body = AvatarBodyPose()
+                body.torso = 1
+                body.screenRight = .init(upper: SIMD3(1, 0, 0), lower: SIMD3(1, 0, 0), weight: 1, lowerWeight: 1)
+                body.screenLeft = .init(upper: SIMD3(-1, 0, 0), lower: SIMD3(-1, 0, 0), weight: 1, lowerWeight: 1)
+                var image: CIImage?
+                for i in 0..<5 {
+                    var request = AvatarModelRequest(time: 50 + Double(i) / 30, width: w, height: h, side: padding.side, top: padding.top, zoom: zoom, mouth: 0, blink: 0, hop: 0, talk: 1, motion: 1)
+                    request.mode = .camera
+                    request.body = body
+                    image = try await render(model, request)
+                }
+                let drawn = try XCTUnwrap(image)
+                let rect = drawn.extent
+                let area = CGRect(x: padding.side, y: 0, width: w, height: h)
+                let back = CIImage(color: CIColor(red: 0.3, green: 0.42, blue: 0.4)).cropped(to: rect)
+                let frame = CIImage(color: CIColor(red: 0.3, green: 0.42, blue: 0.4)).cropped(to: area.insetBy(dx: 1, dy: 1))
+                    .composited(over: CIImage(color: CIColor(red: 1, green: 1, blue: 1, alpha: 0.7)).cropped(to: area))
+                let sheet = drawn.composited(over: frame.composited(over: back))
+                let cg = try XCTUnwrap(KatsubenCompositor.context.createCGImage(sheet, from: rect))
+                try XCTUnwrap(NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]))
+                    .write(to: URL(fileURLWithPath: out).appendingPathComponent("vrm-clip-\(file.deletingPathExtension().lastPathComponent).png"))
+            }
+        }
+        print(report.joined(separator: "\n"))
+        if let out = ProcessInfo.processInfo.environment["KATSUBEN_TEST_OUT"] {
+            try report.joined(separator: "\n").write(to: URL(fileURLWithPath: out).appendingPathComponent("vrm-clipping.txt"), atomically: true, encoding: .utf8)
+        }
     }
 
     /// アプリに入っているサンプルの 3D モデル。読み込めて、利用条件が読める
