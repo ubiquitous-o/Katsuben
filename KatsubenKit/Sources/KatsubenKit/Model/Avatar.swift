@@ -144,15 +144,19 @@ public struct AvatarSettings: Codable, Equatable, Sendable {
     public var mirrored: Bool = false
     /// 口の感度（0...1）。大きいほど、小さな声でも口が開く
     public var sensitivity: Double = 0.5
-    /// 体の動きの感度（0...1）。カメラ映像から動かすときに、映像の人の動きをどれだけ大きく写すか
+    /// 体の動きの感度（0...1）。カメラ映像から動かすときは、映像の人の動きをどれだけ大きく写すか。
+    /// キャラ素材を自動で動かすときは、声に合わせた動き（ゆれ・弾み・かしげ）の大きさ
     public var motion: Double = 0.6
     /// アニメーションの付け方（自動・カメラ映像から）
     public var motionMode: AvatarMotionMode = .auto
 
-    /// 自動で動かすときの、動きの大きさ
+    /// 3D モデルを自動で動かすときの、動きの大きさ。体の動きの感度の、はじめの値と同じ
     public static let automaticMotion = 0.6
-    /// いまの付け方での、動きの大きさ（0...1）。感度を選べるのは、カメラ映像から動かすときだけ
-    public var motionAmount: Double { motionMode == .camera ? min(max(motion, 0), 1) : Self.automaticMotion }
+    /// 体の動きの感度を選べるか。カメラ映像から動かすときと、キャラ素材を自動で動かすとき。
+    /// 3D モデルを自動で動かすときは、体のアニメーションで動かすので、選べない
+    public var usesMotionSetting: Bool { motionMode == .camera || kind == .character }
+    /// いまの付け方での、動きの大きさ（0...1）
+    public var motionAmount: Double { usesMotionSetting ? min(max(motion, 0), 1) : Self.automaticMotion }
 
     public init() {}
 

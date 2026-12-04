@@ -736,8 +736,16 @@ final class AvatarTests: XCTestCase {
         XCTAssertEqual(state.avatar.mood(at: 2).dominant, .joy)
         XCTAssertNil(state.avatar.mood(at: 4.5).dominant)
 
-        // 自動のときの動きの大きさは決まっている。感度が効くのは、カメラ映像から動かすときだけ
-        XCTAssertEqual(manifest.avatar.motionAmount, AvatarSettings.automaticMotion)
+        // キャラ素材は、自動で動かすときも、体の動きの感度が効く。3D モデルを自動で動かすときは、決まった大きさ
+        XCTAssertTrue(manifest.avatar.usesMotionSetting)
+        XCTAssertEqual(manifest.avatar.motionAmount, 1)
+        var solid = manifest
+        solid.avatar.kind = .vrm
+        XCTAssertFalse(solid.avatar.usesMotionSetting)
+        XCTAssertEqual(solid.avatar.motionAmount, AvatarSettings.automaticMotion)
+        solid.avatar.motionMode = .camera
+        XCTAssertEqual(solid.avatar.motionAmount, 1)
+        XCTAssertEqual(AvatarSettings().motion, AvatarSettings.automaticMotion, "はじめの値では、前と同じ動き")
         // 絵を動かさない設定（カメラ映像から、感度 0）。喜びの字幕のあいだだけ、目が差し替わる
         var still = manifest
         still.avatar.motionMode = .camera

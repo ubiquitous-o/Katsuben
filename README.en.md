@@ -117,7 +117,7 @@ The Model menu in the Camera tab offers Choose File… and Use a Sample. The sam
 
 | Animation | What it does |
 |---|---|
-| Automatic | The face (mouth, blinking, expression) moves with the loudness and intonation (pitch) of the voice and with the words in the captions. Joy, anger, sorrow, surprise, and questions are judged simply from words and marks (such as "!" and "?") in the captions; the meaning of sentences is not analyzed. The body of a 3D model moves with the body animations included in the app (idle while not speaking, talking while speaking, and a greeting at the end of the video). For 2D characters, a simple motion that follows the voice is used |
+| Automatic | The face (mouth, blinking, expression) moves with the loudness and intonation (pitch) of the voice and with the words in the captions. Joy, anger, sorrow, surprise, and questions are judged simply from words and marks (such as "!" and "?") in the captions; the meaning of sentences is not analyzed. The body of a 3D model moves with the body animations included in the app (idle while not speaking, talking while speaking, and a greeting at the end of the video). For 2D characters, a simple motion that follows the voice is used (adjust its amount with Body Sensitivity) |
 | From Camera | Copies the mouth opening, blinking, expression (smile, raised brows), head direction, shoulder lean, and arm movement of the person in the camera video. The analysis runs entirely on the Mac (using the Vision framework in macOS). Parts that are not visible, and times when no person is visible, use automatic motion. The result is stored inside the project. Body Sensitivity sets how strongly the body movement is copied |
 
 #### Body animations (3D model, Automatic)

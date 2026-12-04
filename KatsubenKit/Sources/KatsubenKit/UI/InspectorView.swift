@@ -389,7 +389,7 @@ struct InspectorView: View {
                     ForEach(AvatarMotionMode.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
                 SliderRow(title: L("口の感度", "Mouth Sensitivity"), value: $model.manifest.avatar.sensitivity, range: 0...1, format: percent)
-                if model.manifest.avatar.motionMode == .camera {
+                if model.manifest.avatar.usesMotionSetting {
                     SliderRow(title: L("体の動きの感度", "Body Sensitivity"), value: $model.manifest.avatar.motion, range: 0...1, format: percent)
                 }
                 avatarMotionNote
@@ -425,7 +425,7 @@ struct InspectorView: View {
         switch model.manifest.avatar.motionMode {
         case .auto:
             Text(layered
-                ? L("声の大きさと抑揚、字幕の言葉（喜び・怒り・悲しみ・驚き・問いかけ）に合わせて、全体が動きます。", "The whole figure moves with the loudness and intonation of the voice and with the words in the captions (joy, anger, sorrow, surprise, questions).")
+                ? L("声の大きさと抑揚、字幕の言葉（喜び・怒り・悲しみ・驚き・問いかけ）に合わせて、全体が動きます。動きの大きさは、「体の動きの感度」で調整できます。", "The whole figure moves with the loudness and intonation of the voice and with the words in the captions (joy, anger, sorrow, surprise, questions). Adjust the amount of motion with Body Sensitivity.")
                 : L("口と表情は、声の大きさと抑揚、字幕の言葉（喜び・怒り・悲しみ・驚き・問いかけ）に合わせて動きます。体は、体のアニメーションで動きます。", "The mouth and expression move with the loudness and intonation of the voice and with the words in the captions (joy, anger, sorrow, surprise, questions). The body moves with the body animations."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
