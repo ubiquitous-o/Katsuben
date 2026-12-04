@@ -52,8 +52,15 @@ public final class AvatarModel: AvatarModelSource, @unchecked Sendable {
 
     @MainActor
     public static func load(url: URL) async throws -> AvatarModel {
+        try await load(data: try Data(contentsOf: url, options: .mappedIfSafe), rootDirectory: url.deletingLastPathComponent())
+    }
+
+    /// ファイルの中身から読み込む。ファイルの外にある資源は、rootDirectory から探す
+    @MainActor
+    static func load(data: Data, rootDirectory: URL?) async throws -> AvatarModel {
         guard let device = MTLCreateSystemDefaultDevice() else { throw AvatarModelError.noGraphicsDevice }
-        let loader = try VRMEntityLoader(withURL: url, maxTextureDimension: 2048)
+        // 詰め物を入れずに書き出されたファイルは、そのままでは VRMKit が読まない。直してから渡す
+        let loader = try VRMEntityLoader(withData: GLBRepair.aligned(data), rootDirectory: rootDirectory, maxTextureDimension: 2048)
         let entity = try await loader.loadEntity()
         let stage = try AvatarStage(entity: entity, device: device)
         return AvatarModel(info: Self.info(of: loader.vrm), stage: stage)

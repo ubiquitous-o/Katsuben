@@ -477,6 +477,94 @@ final class VRMModelTests: XCTestCase {
         }
     }
 
+    private func uint32(_ data: Data, at offset: Int) -> UInt32 {
+        data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: offset, as: UInt32.self) }.littleEndian
+    }
+
+    /// GLB のチャンク（種類と中身）を順に取り出す
+    private func chunks(of data: Data) -> [(type: UInt32, body: Data)] {
+        var result: [(UInt32, Data)] = []
+        var position = 12
+        while data.count - position >= 8 {
+            let length = Int(uint32(data, at: position))
+            result.append((uint32(data, at: position + 4), data.subdata(in: (position + 8)..<(position + 8 + length))))
+            position += 8 + length
+        }
+        return result
+    }
+
+    /// 種類と中身から、GLB を組み立てる（長さは、渡された中身のまま）
+    private func glb(_ chunks: [(type: UInt32, body: Data)]) -> Data {
+        func bytes(_ value: UInt32) -> Data { withUnsafeBytes(of: value.littleEndian) { Data($0) } }
+        var body = Data()
+        for chunk in chunks { body += bytes(UInt32(chunk.body.count)) + bytes(chunk.type) + chunk.body }
+        return bytes(0x4654_6C67) + bytes(2) + bytes(UInt32(12 + body.count)) + body
+    }
+
+    /// 詰め物の足りない GLB を、決まりどおりの形に直す
+    func testGLBRepair() throws {
+        let json: UInt32 = 0x4E4F_534A
+        let bin: UInt32 = 0x004E_4942
+        // JSON が 13 バイト、バイナリが 6 バイト。どちらも 4 の倍数ではない
+        let broken = glb([(json, Data(#"{"asset":{}}"#.utf8) + Data([0x20])), (bin, Data([1, 2, 3, 4, 5, 6]))])
+        let fixed = GLBRepair.aligned(broken)
+        XCTAssertEqual(Int(uint32(fixed, at: 8)), fixed.count, "先頭に書く全体の長さ")
+        let parts = chunks(of: fixed)
+        XCTAssertEqual(parts.map(\.type), [json, bin])
+        XCTAssertEqual(parts.map(\.body.count), [16, 8])
+        // 詰め物は、JSON が空白、バイナリが 0。もとの中身は変えない
+        XCTAssertEqual(String(decoding: parts[0].body, as: UTF8.self), #"{"asset":{}}    "#)
+        XCTAssertEqual(Array(parts[1].body), [1, 2, 3, 4, 5, 6, 0, 0])
+        // 直してあるものは、そのまま返す
+        XCTAssertEqual(GLBRepair.aligned(fixed), fixed)
+        // GLB ではないもの、短すぎるもの、チャンクがはみ出しているものは、触らない
+        for other in [Data(), Data("not a glb file at all".utf8), broken.prefix(10), broken.dropLast(3)] {
+            XCTAssertEqual(GLBRepair.aligned(Data(other)), Data(other))
+        }
+    }
+
+    /// 詰め物を入れずに書き出された VRM も読み込める（VRMKit は、そのままでは読まない）
+    func testLoadsUnalignedModel() async throws {
+        let url = try XCTUnwrap(AvatarSample.available.first?.url)
+        let original = try Data(contentsOf: url)
+        var parts = chunks(of: original)
+        XCTAssertEqual(parts.count, 2)
+        // JSON の終わりに空白を 1 つ足して、長さを 4 の倍数でなくする。中身の意味は変わらない
+        parts[0].body.append(0x20)
+        let unaligned = glb(parts)
+        XCTAssertFalse(parts[0].body.count.isMultiple(of: 4))
+        XCTAssertNotEqual(GLBRepair.aligned(unaligned), unaligned)
+
+        let model = try await AvatarModel.load(data: unaligned, rootDirectory: nil)
+        XCTAssertEqual(model.info.name, AvatarSample.available.first?.name)
+        let image = try await render(model, AvatarModelRequest(time: 1, width: 300, height: 480, zoom: 0, mouth: 0.5, blink: 0, hop: 0, talk: 1, motion: 0.6))
+        XCTAssertGreaterThan(pixel(image, x: 150, y: 240)[3], 200, "モデルが映る")
+    }
+
+    /// 手元の VRM を、フォルダごと読み込んでみる。KATSUBEN_TEST_VRM_DIR（フォルダの場所）を入れたときだけ動く
+    func testLoadsModelsInFolder() async throws {
+        guard let path = ProcessInfo.processInfo.environment["KATSUBEN_TEST_VRM_DIR"] else {
+            throw XCTSkip("KATSUBEN_TEST_VRM_DIR が無い")
+        }
+        let folder = URL(fileURLWithPath: path)
+        let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension.lowercased() == "vrm" }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        XCTAssertFalse(files.isEmpty)
+        for file in files {
+            let data = try Data(contentsOf: file)
+            let repaired = GLBRepair.aligned(data) != data
+            do {
+                let model = try await AvatarModel.load(url: file)
+                let image = try await render(model, AvatarModelRequest(time: 1, width: 300, height: 480, zoom: 0, mouth: 0.5, blink: 0, hop: 0, talk: 1, motion: 0.6))
+                print("VRMDIR ok", file.lastPathComponent, repaired ? "（詰め物を直した）" : "", model.info.format, image.extent.size)
+            } catch {
+                XCTFail("\(file.lastPathComponent)：\(error.localizedDescription)")
+                print("VRMDIR 失敗", file.lastPathComponent, repaired ? "（詰め物を直した）" : "", error.localizedDescription)
+            }
+        }
+    }
+
     /// アプリに入っているサンプルの 3D モデル。読み込めて、利用条件が読める
     func testBundledSamples() async throws {
         XCTAssertEqual(AvatarSample.available.map(\.id), ["constraint-twist-sample"])
