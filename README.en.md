@@ -22,7 +22,7 @@ A screen recorder and editor for macOS. Katsuben adds zooms, input overlays, a c
 
 The prebuilt app is not notarized by Apple, so a warning that it cannot be opened appears the first time. Click Open Anyway under Security in System Settings > Privacy & Security to allow it.
 
-If a permission such as Screen Recording has no effect after you replace the app with a new version, even though its switch is on, remove (−) Katsuben from the list in System Settings > Privacy & Security and grant the permission again. This is required when you replace version 0.1.0.
+If a permission such as Screen Recording has no effect after you replace the app with a new version, even though its switch is on, remove (−) Katsuben from the list in System Settings > Privacy & Security and grant the permission again.
 
 ### Build from source
 
