@@ -20,7 +20,7 @@ public struct AvatarModelRequest: Sendable, Equatable {
     public var talk: Double
     /// 動きの大きさ（0...1）
     public var motion: Double
-    /// 動かし方（自動・カメラ映像・顔のみ）
+    /// 動かし方（自動・カメラ映像から）
     public var mode: AvatarMotionMode = .auto
     /// 声と言葉の調子（抑揚・強調・気分）
     public var cue: AvatarCue = .none
@@ -29,6 +29,8 @@ public struct AvatarModelRequest: Sendable, Equatable {
     public var pitch: Double = 0
     /// カメラ映像から読み取った姿勢。カメラ映像の動きを写すときだけ入る
     public var body: AvatarBodyPose?
+    /// 体のアニメーションの姿勢。自動で動かすときに、話しているあいだだけ入る
+    public var gesture: AvatarMotionPose?
 }
 
 /// 3D モデルの絵を描くもの。合成のスレッドから呼ぶ。

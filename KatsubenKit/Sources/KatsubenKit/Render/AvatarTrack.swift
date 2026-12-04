@@ -337,7 +337,7 @@ private struct MoodSpan: Sendable {
 }
 
 /// 種から同じ並びを作る乱数
-private struct SplitMix {
+struct SplitMix {
     private var state: UInt64
 
     init(seed: UInt64) { state = seed }

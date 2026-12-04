@@ -488,6 +488,16 @@ final class FrameRenderer {
         return (max(Int((h * AvatarSettings.aspect(zoom: settings.zoom)).rounded()), 1), Int(h))
     }
 
+    /// time の、カメラ映像から読み取った姿勢。口の開きには、口の感度を掛ける（感度 50% で、そのまま）。
+    /// カメラ映像から動かさない（またはまだ調べ終えていない）なら nil
+    static func avatarBodyPose(time: Double, state: RenderState) -> AvatarBodyPose? {
+        let settings = state.manifest.avatar
+        guard settings.motionMode == .camera, var pose = state.avatarBody?.pose(at: time) else { return nil }
+        let gain = Float(pow(2, (min(max(settings.sensitivity, 0), 1) - 0.5) * 2))
+        pose.mouth = min(pose.mouth * gain, 1)
+        return pose
+    }
+
     /// time の 3D モデルの絵の注文。3D モデルのアバターを出さないなら nil
     static func avatarModelRequest(time: Double, state: RenderState, canvas: CGSize) -> AvatarModelRequest? {
         let settings = state.manifest.avatar
@@ -503,11 +513,12 @@ final class FrameRenderer {
             blink: track.blinkAmount(at: time),
             hop: voiced ? track.hop(at: time) : 0,
             talk: voiced ? track.talkAmount(at: time) : 0,
-            motion: min(max(settings.motion, 0), 1),
+            motion: settings.motionAmount,
             mode: settings.motionMode,
             cue: voiced ? track.cue(at: time) : .none,
             yaw: settings.yaw, pitch: settings.pitch,
-            body: settings.motionMode == .camera ? state.avatarBody?.pose(at: time) : nil
+            body: avatarBodyPose(time: time, state: state),
+            gesture: settings.motionMode == .auto && voiced ? state.avatarMotion?.pose(at: time) : nil
         )
     }
 
@@ -551,7 +562,12 @@ final class FrameRenderer {
         // 速度を変えたクリップは音を消している。口も動かさない
         let voiced = state.timeMap.rate(source: time) == 1
         let track = state.avatar
-        let openness = voiced ? track.mouthOpenness(at: time) : 0
+        // カメラ映像から動かすときは、映っている人の口・目を写す。顔が映っていないあいだは、声から
+        let body = Self.avatarBodyPose(time: time, state: state)
+        let seenFace = Double(body?.face ?? 0)
+        let voice = voiced ? track.mouthOpenness(at: time) : 0
+        let openness = voice + (Double(body?.mouth ?? 0) - voice) * seenFace
+        let blink = max(track.blinkAmount(at: time), Double(body?.eyes ?? 0) * seenFace)
 
         /// 素材の絵を、決まった高さにして置く
         func placed(_ source: CIImage) -> CIImage? {
@@ -568,9 +584,12 @@ final class FrameRenderer {
         case .character:
             if var look = state.avatarLook {
                 // 気分に合わせて、目や眉を差し替える（差し替えを設定した気分だけ）
-                if voiced, let kind = track.mood(at: time).dominant, let changed = state.avatarMoodLooks[kind] { look = changed }
+                // 顔が映っているあいだは、映っている人の笑顔で決める
+                var mood: AvatarMood.Kind? = voiced ? track.mood(at: time).dominant : nil
+                if seenFace > 0.5 { mood = (body?.smile ?? 0) > 0.6 ? .joy : nil }
+                if let mood, let changed = state.avatarMoodLooks[mood] { look = changed }
                 let talking = voiced && track.isTalking(at: time)
-                image = characterImage(look, mouth: openness, blink: track.blinkAmount(at: time), talking: talking, stamp: settings.stamp ?? 0)
+                image = characterImage(look, mouth: openness, blink: blink, talking: talking, stamp: settings.stamp ?? 0)
                     .flatMap(placed)
             }
         case .vrm:
@@ -581,8 +600,8 @@ final class FrameRenderer {
 
         // 動き：呼吸でわずかに伸び縮みし、話しているあいだは左右にゆれ、話し始めに 1 回弾む。
         // 強く言った所で小さく跳ね、問いかけでかしげ、喜びで弾み、悲しみで沈む。
-        // 足もと（下端の中央）は動かさない。顔のみのときは、絵を動かさない（気分に合わせた目や眉の差し替えだけ）
-        let amount = settings.motionMode == .face ? 0 : min(max(settings.motion, 0), 1)
+        // 足もと（下端の中央）は動かさない
+        let amount = settings.motionAmount
         var lift: CGFloat = 0
         var slide: CGFloat = 0
         if amount > 0.001 {
@@ -600,7 +619,7 @@ final class FrameRenderer {
                 lift = unit * amount * (0.024 * track.hop(at: time) + 0.01 * cue.emphasis
                     + 0.014 * mood.joy * talk * abs(sin(time * 2 * .pi / 1.0)))
             }
-            if settings.motionMode == .camera, let body = state.avatarBody?.pose(at: time) {
+            if let body {
                 // カメラ映像の人の動き：体と頭の傾き、左右・上下への動き
                 let follow = min(0.4 + amount, 1.4)
                 let seen = Double(body.torso)

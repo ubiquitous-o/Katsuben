@@ -125,14 +125,16 @@ struct ExportSheet: View {
             .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
         } else if avatar.enabled, avatar.kind == .character, let character = model.avatarCharacter {
             VStack(alignment: .leading, spacing: 6) {
-                Text(L("この動画はキャラ素材を使用しています", "This video uses a layered character")).font(.callout.bold())
+                Text(L("この動画はキャラ素材を使用しています", "This video uses a 2D character")).font(.callout.bold())
                 Text(character.name).font(.caption.weight(.semibold))
                 Text(L("公開する前に、素材の規約（商用利用や収益化の可否、クレジット表記、親作品登録など）と、キャラクターの原作のガイドラインを確認してください。素材そのものの再配布は、多くの素材で禁止されています。", "Before publishing, check the material’s terms (commercial use and monetization, credit, parent-work registration and so on) and the guidelines of the character’s original work. Redistributing the material itself is prohibited for most materials."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 HStack(spacing: 8) {
                     ForEach(character.documents, id: \.self) { document in
-                        Button(document.deletingPathExtension().lastPathComponent) { NSWorkspace.shared.open(document) }
+                        Button(document.deletingPathExtension().lastPathComponent) {
+                            if character.canOpen(document) { NSWorkspace.shared.open(document) }
+                        }
                             .controlSize(.small)
                     }
                 }

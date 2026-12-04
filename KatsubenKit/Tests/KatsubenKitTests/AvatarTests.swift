@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import CoreImage
+import simd
 import XCTest
 @testable import KatsubenKit
 
@@ -251,6 +252,8 @@ final class AvatarTests: XCTestCase {
         manifest.canvas.background = .solid
         manifest.canvas.colorA = RGBA(0, 0, 1)
         manifest.avatar.enabled = true
+        // 絵を動かさない（カメラ映像から動かす設定で、感度を 0 に。カメラ映像は無い）
+        manifest.avatar.motionMode = .camera
         manifest.avatar.motion = 0
         manifest.avatar.marginY = 0
         XCTAssertEqual(manifest.avatar.kind, .character)
@@ -444,6 +447,8 @@ final class AvatarTests: XCTestCase {
         manifest.avatar.character = character.name
         manifest.avatar.parts = ["body": "00", "face": "02", "hair": "00"]
         manifest.avatar.size = 0.5
+        // 絵を動かさない（カメラ映像から動かす設定で、感度を 0 に。カメラ映像は無い）
+        manifest.avatar.motionMode = .camera
         manifest.avatar.motion = 0
         manifest.avatar.marginX = 0
         manifest.avatar.marginY = 0
@@ -479,6 +484,30 @@ final class AvatarTests: XCTestCase {
         XCTAssertNil(AvatarCharacterLibrary.character(named: "無い素材", in: root))
         let notMaterial = try folder("not-material")
         XCTAssertThrowsError(try AvatarCharacterLibrary.importFolder(notMaterial, into: root))
+
+        // 素材は人から受け取ることがある。リンクや、文書の名前をしたフォルダは読まない（素材の外のファイルを取り込まない）
+        let outside = try folder("outside")
+        try Data("secret".utf8).write(to: outside.appendingPathComponent("secret.txt"))
+        try writePart(outside.appendingPathComponent("photo.png"), Self.eyes, rgb(1, 0, 1))
+        let files = FileManager.default
+        try files.createSymbolicLink(at: source.appendingPathComponent("linked.txt"), withDestinationURL: outside.appendingPathComponent("secret.txt"))
+        try files.createSymbolicLink(at: source.appendingPathComponent("目/09.png"), withDestinationURL: outside.appendingPathComponent("photo.png"))
+        try files.createDirectory(at: source.appendingPathComponent("folder.txt/deep"), withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: source.appendingPathComponent("folder.txt/deep/file.bin"))
+        try files.removeItem(at: source.appendingPathComponent("後"))
+        try files.createSymbolicLink(at: source.appendingPathComponent("後"), withDestinationURL: outside)
+        let risky = try XCTUnwrap(AvatarCharacter.scan(directory: source))
+        XCTAssertEqual(names(risky.documents), ["readme.txt"])
+        XCTAssertEqual(risky.items(.eye).map(\.id), ["00", "02"])
+        XCTAssertTrue(risky.items(.back).isEmpty, "リンクのフォルダは読まない")
+        XCTAssertTrue(risky.canOpen(try XCTUnwrap(risky.documents.first)))
+        XCTAssertFalse(risky.canOpen(source.appendingPathComponent("linked.txt")))
+        XCTAssertFalse(risky.canOpen(outside.appendingPathComponent("secret.txt")))
+        try AvatarCharacterLibrary.importFolder(source, into: root)
+        let kept = root.appendingPathComponent("テスト式キャラ")
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: kept.path).filter { $0.hasSuffix(".txt") }, ["readme.txt"])
+        XCTAssertFalse(files.fileExists(atPath: kept.appendingPathComponent("目/09.png").path))
+        XCTAssertFalse(files.fileExists(atPath: kept.appendingPathComponent("後").path))
     }
 
     /// YMM4 の「動く立ち絵」の形のフォルダを調べる
@@ -689,27 +718,25 @@ final class AvatarTests: XCTestCase {
         XCTAssertEqual(state.avatar.mood(at: 2).dominant, .joy)
         XCTAssertNil(state.avatar.mood(at: 4.5).dominant)
 
-        // 顔のみ：絵は動かない。喜びの字幕のあいだだけ、目が差し替わる
-        var face = manifest
-        face.avatar.motionMode = .face
+        // 自動のときの動きの大きさは決まっている。感度が効くのは、カメラ映像から動かすときだけ
+        XCTAssertEqual(manifest.avatar.motionAmount, AvatarSettings.automaticMotion)
+        // 絵を動かさない設定（カメラ映像から、感度 0）。喜びの字幕のあいだだけ、目が差し替わる
         var still = manifest
+        still.avatar.motionMode = .camera
         still.avatar.motion = 0
+        XCTAssertEqual(still.avatar.motionAmount, 0)
+        let face = still
         let time = try XCTUnwrap((0..<60).map { 1.5 + Double($0) / 60 }.first { !state.avatar.isBlinking(at: $0) && !state.avatar.isBlinking(at: $0 + 3) })
         var c = at(frame(time, face), 50, 150)
         XCTAssertGreaterThan(c.b, 240, "喜びの目（青）")
         XCTAssertLessThan(c.r, 20)
         c = at(frame(time + 3, face), 50, 150)
         XCTAssertGreaterThan(c.r, 240, "ふだんの目（白）")
-        // 絵の左上の角は、動きを付けると背景が見える。顔のみでは、体のまま
+        // 絵の左上の角は、動きを付けると背景が見える。動かさない設定では、体のまま
         for t in stride(from: 1.0, to: 3.0, by: 0.11) {
-            let a = at(frame(t, face), 1, 198), b = at(frame(t, still), 1, 198)
-            XCTAssertEqual(a.r, b.r, "t=\(t)")
-            XCTAssertEqual(a.b, b.b, "t=\(t)")
+            let a = at(frame(t, still), 1, 198)
+            XCTAssertGreaterThan(a.r, 100, "t=\(t)")
         }
-        // 気分の差し替えは、どの動かし方でも効く
-        c = at(frame(time, still), 50, 150)
-        XCTAssertGreaterThan(c.b, 240)
-        XCTAssertLessThan(c.r, 20)
         // 速度を変えたクリップ（音を消している）では、気分も出さない
         var fast = still
         XCTAssertTrue(fast.splitTimeline(at: 0.5))
@@ -792,6 +819,8 @@ final class AvatarTests: XCTestCase {
         XCTAssertNil(RenderState(manifest: old, events: RecordedEvents()).avatarLook)
         XCTAssertEqual(partial.zoom, 0.5, "知らない範囲は、腰から上")
         XCTAssertEqual(partial.motionMode, .auto, "知らない動かし方は、自動")
+        XCTAssertEqual(try decoded(["motionMode": "face"]).motionMode, .auto, "以前あった「顔のみ」は、自動")
+        XCTAssertEqual(try decoded(["motionMode": "camera"]).motionMode, .camera)
         XCTAssertTrue(partial.moodParts.isEmpty)
         XCTAssertEqual(partial.size, 0.5)
         XCTAssertEqual(partial.motion, AvatarSettings().motion)
@@ -894,6 +923,8 @@ final class AvatarTests: XCTestCase {
         manifest.avatar.character = character.name
         manifest.avatar.parts = ["body": "00", "eye": "00", "mouth": "00"]
         manifest.avatar.size = 0.8
+        // 絵を動かさない（カメラ映像から動かす設定で、感度を 0 に。カメラ映像は無い）
+        manifest.avatar.motionMode = .camera
         manifest.avatar.motion = 0
         manifest.avatar.marginY = 0
         try ProjectStore.saveManifest(manifest, to: dir)
@@ -983,7 +1014,11 @@ final class AvatarTests: XCTestCase {
 
         let fake = FakeModel()
         let out = dir.deletingLastPathComponent().appendingPathComponent("avatar-model-export.mp4")
-        try await Exporter().export(project: project, to: out, model: fake) { _ in }
+        // 体のアニメーション（腕を上げたままの 4 秒）を 1 本渡す
+        var raised = AvatarMotionPose()
+        raised.rotations[AvatarMotionBone.leftUpperArm.index] = simd_quatf(angle: 1, axis: SIMD3(0, 0, 1))
+        let clip = AvatarMotionClip(name: "Talking", poses: [AvatarMotionPose](repeating: raised, count: 121))
+        try await Exporter().export(project: project, to: out, model: fake, motions: [clip]) { _ in }
 
         // 全フレームぶんの注文が、決まった大きさで届く
         let requests = fake.requests
@@ -992,6 +1027,11 @@ final class AvatarTests: XCTestCase {
         XCTAssertTrue(requests.filter { $0.time < 1.2 }.allSatisfy { $0.mouth == 0 }, "黙っているあいだは口を閉じる")
         XCTAssertTrue(requests.contains { $0.time > 2 && $0.mouth > 0.5 }, "音が鳴っているあいだは口を開く")
         XCTAssertTrue(requests.contains { $0.blink > 0.3 }, "まばたきをする")
+        // 体のアニメーションは、話しているあいだだけ付く
+        XCTAssertTrue(requests.filter { $0.time < 1.0 }.allSatisfy { $0.gesture == nil }, "黙っているあいだは付けない")
+        let gestured = requests.filter { $0.time > 2.4 && $0.time < 2.9 }
+        XCTAssertFalse(gestured.isEmpty)
+        XCTAssertTrue(gestured.allSatisfy { ($0.gesture?.weight ?? 0) > 0.9 && $0.gesture?.rotation(.leftUpperArm) == raised.rotation(.leftUpperArm) }, "話しているあいだは付ける")
 
         let generator = AVAssetImageGenerator(asset: AVURLAsset(url: out))
         generator.requestedTimeToleranceBefore = .zero

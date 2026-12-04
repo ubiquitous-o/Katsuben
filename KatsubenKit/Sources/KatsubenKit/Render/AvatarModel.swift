@@ -231,6 +231,19 @@ private final class AvatarStage {
     /// ももとすねの長さ。ひざを曲げたときに、腰をどれだけ下げるかを決める
     private var legLength: [HumanoidBone: Float] = [:]
 
+    /// 体のアニメーションを写す骨
+    private struct GestureBone {
+        var bone: AvatarMotionBone
+        var humanoid: HumanoidBone
+        /// このモデルに無い親の骨（近い順）。その回転は、この骨に重ねる
+        var folded: [AvatarMotionBone]
+        /// 腕を T 字に広げる回転（世界で）。腕を下げた姿勢で作られたモデルのため
+        var correction: simd_quatf?
+        /// 声に合わせた動きでも動かす骨か。そうでない骨（肩・指・つま先）は、毎回もとの向きに戻してから写す
+        var isProcedural: Bool
+    }
+    private var gestureBones: [GestureBone] = []
+
     // 体の寸法（映す範囲を決めるのに使う）
     private let floor: Float
     private let top: Float
@@ -279,7 +292,8 @@ private final class AvatarStage {
             .leftUpperArm, .rightUpperArm, .leftLowerArm, .rightLowerArm, .leftHand, .rightHand,
             .leftUpperLeg, .rightUpperLeg, .leftLowerLeg, .rightLowerLeg, .leftFoot, .rightFoot,
         ]
-        for bone in moving {
+        let gestured = AvatarMotionBone.allCases.compactMap { HumanoidBone(rawValue: $0.rawValue) }
+        for bone in moving + gestured where rest[bone] == nil {
             guard let node = entity.humanoid.node(for: bone) else { continue }
             rest[bone] = Rest(entity: node, local: node.orientation, parent: node.parent?.orientation(relativeTo: nil) ?? simd_quatf(angle: 0, axis: up))
         }
@@ -345,6 +359,23 @@ private final class AvatarStage {
         let center = SIMD3<Float>(centerX, floor + height * 0.6, 0)
         light.look(at: center, from: center + toLight * 5, relativeTo: nil)
         renderer.entities.append(light)
+
+        // 体のアニメーションを写す骨。アニメーションは、腕を T 字に広げた姿勢からの回転で持っている
+        for bone in AvatarMotionBone.allCases {
+            guard let humanoid = HumanoidBone(rawValue: bone.rawValue), rest[humanoid] != nil else { continue }
+            var folded: [AvatarMotionBone] = []
+            var parent = bone.parent
+            while let p = parent, HumanoidBone(rawValue: p.rawValue).flatMap({ rest[$0] }) == nil {
+                folded.append(p)
+                parent = p.parent
+            }
+            var correction: simd_quatf?
+            if let direction = armDirection[humanoid], bone == .leftUpperArm || bone == .rightUpperArm {
+                let flat = side * (armSide[humanoid] ?? (bone == .leftUpperArm ? 1 : -1))
+                if simd_dot(direction, flat) < 0.99 { correction = simd_quatf(from: direction, to: flat) }
+            }
+            gestureBones.append(GestureBone(bone: bone, humanoid: humanoid, folded: folded, correction: correction, isProcedural: moving.contains(humanoid)))
+        }
     }
 
     func enqueue(_ request: AvatarModelRequest, completion: @escaping @Sendable (CIImage?) -> Void) {
@@ -382,6 +413,29 @@ private final class AvatarStage {
         rest.entity.orientation = rest.parent.inverse * turn * rest.parent * rest.local
     }
 
+    /// 体のアニメーションの姿勢を、いまの姿勢に重ねる。gesture.weight のぶんだけ、アニメーションの姿勢に寄せる
+    private func apply(_ gesture: AvatarMotionPose?) {
+        let weight = min(max(gesture?.weight ?? 0, 0), 1)
+        for item in gestureBones {
+            guard let rest = rest[item.humanoid] else { continue }
+            if !item.isProcedural { rest.entity.orientation = rest.local }
+            guard let gesture, weight > 0 else { continue }
+            var turn = gesture.rotation(item.bone)
+            for missing in item.folded { turn = gesture.rotation(missing) * turn }
+            // 回転の軸を、体の向き（左・上・前）からモデルの座標に直す
+            let axis = side * turn.imag.x + up * turn.imag.y + front * turn.imag.z
+            var world = simd_quatf(ix: axis.x, iy: axis.y, iz: axis.z, r: turn.real)
+            if let correction = item.correction { world = world * correction }
+            let target = rest.parent.inverse * world * rest.parent * rest.local
+            rest.entity.orientation = simd_slerp(rest.entity.orientation, target, weight)
+        }
+        if let gesture, weight > 0, let hipsRest, let rest = rest[.hips] {
+            let offset = (side * gesture.hips.x + up * gesture.hips.y + front * gesture.hips.z) * (hips - floor)
+            let target = hipsRest + rest.parent.inverse.act(offset)
+            rest.entity.position += (target - rest.entity.position) * weight
+        }
+    }
+
     private func pose(_ request: AvatarModelRequest) {
         let t = request.time
         func wave(_ period: Double, _ phase: Double = 0) -> Float { Float(sin(t * 2 * .pi / period + phase)) }
@@ -390,9 +444,9 @@ private final class AvatarStage {
         func roll(_ angle: Float) -> simd_quatf { simd_quatf(angle: angle, axis: front) }
         func unit(_ value: Double) -> Float { Float(min(max(value, 0), 1)) }
 
-        // 動きの大きさ。顔のみのときは、頭より下を動かさない
+        // 動きの大きさ
         let headMotion = Float(request.motion)
-        let m: Float = request.mode == .face ? 0 : headMotion
+        let m = headMotion
         let talk = unit(request.talk)
         let hop = unit(request.hop)
         let speech = unit(request.mouth)
@@ -534,10 +588,21 @@ private final class AvatarStage {
             let offset = up * (jump - (drop ?? 0)) - side * (length * sin(lean)) + side * sideways
             rest.entity.position = hipsRest + rest.parent.inverse.act(offset)
         }
+        // 体のアニメーション（話しているあいだの身ぶり）を重ねる
+        apply(request.mode == .auto ? request.gesture : nil)
         entity.invalidateSkinPose()
 
-        // 口：声の大きさで開く。開き方に少し変化を付ける（「あ」と「お」を混ぜる）
-        let open = CGFloat(speech)
+        // 顔：カメラ映像から動かすときは、映っている人の口・目・表情を写す。顔が映っていないあいだは、声と言葉から
+        let seenFace = body?.face ?? 0
+        let mouthOpen = mix(speech, body?.mouth ?? 0, seenFace)
+        let faceJoy = mix(joy, body?.smile ?? 0, seenFace)
+        let faceAnger = anger * (1 - seenFace)
+        let faceSorrow = sorrow * (1 - seenFace)
+        let faceSurprise = mix(max(surprise, 0.5 * emphasis * max(intonation, 0)), max(((body?.brow ?? 0) - 0.4) / 0.6, 0) * 0.8, seenFace)
+        let closedEyes = max(Float(min(max(request.blink, 0), 1)), (body?.eyes ?? 0) * seenFace)
+
+        // 口：声の大きさ（または映像の口の開き）で開く。開き方に少し変化を付ける（「あ」と「お」を混ぜる）
+        let open = CGFloat(mouthOpen)
         let vary = 0.5 + 0.5 * sin(t * 9.1)
         var weights: [ExpressionKey: CGFloat] = [:]
         for preset in [ExpressionPreset.aa, .ih, .ou, .ee, .oh, .blink, .happy, .angry, .sad, .surprised] where expressions.contains(.preset(preset)) {
@@ -551,20 +616,20 @@ private final class AvatarStage {
         }
         // 表情：言葉から読み取った気分。口を大きく開けているあいだは、少し弱める（口の形がくずれないように）。
         // いちばん強い気分を主に出す（表情どうしを重ねると、顔がくずれるモデルがある）
-        let calm = 1 - 0.3 * speech
-        let strongest = max(joy, anger, sorrow, surprise)
+        let calm = 1 - 0.3 * mouthOpen
+        let strongest = max(faceJoy, faceAnger, faceSorrow, faceSurprise)
         func face(_ preset: ExpressionPreset, _ value: Float) {
             guard expressions.contains(.preset(preset)), strongest > 0 else { return }
             let share = value >= strongest ? 1 : value / strongest * 0.4
             weights[.preset(preset)] = CGFloat(min(value * 0.8 * share * calm, 1))
         }
-        face(.happy, joy)
-        face(.angry, anger)
-        face(.sad, sorrow)
-        face(.surprised, max(surprise, 0.5 * emphasis * max(intonation, 0)))
+        face(.happy, faceJoy)
+        face(.angry, faceAnger)
+        face(.sad, faceSorrow)
+        face(.surprised, faceSurprise)
         if expressions.contains(.preset(.blink)) {
             // 笑った目は、もう細くなっている。まばたきを重ねすぎない
-            weights[.preset(.blink)] = min(max(request.blink, 0), 1) * CGFloat(1 - 0.7 * joy)
+            weights[.preset(.blink)] = CGFloat(closedEyes * (1 - 0.7 * faceJoy))
         }
         if !weights.isEmpty { entity.setExpressions(weights) }
     }

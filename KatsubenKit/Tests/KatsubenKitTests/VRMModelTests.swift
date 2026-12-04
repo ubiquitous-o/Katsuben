@@ -107,7 +107,7 @@ final class VRMModelTests: XCTestCase {
         }
     }
 
-    /// 動かし方ごとの絵：自動（気分・強調）、顔のみ、カメラ映像の姿勢
+    /// アニメーションの付け方ごとの絵：自動（気分・強調・体のアニメーション）、カメラ映像の姿勢
     func testMotionModes() async throws {
         let env = ProcessInfo.processInfo.environment
         guard let path = env["KATSUBEN_TEST_VRM"] else { throw XCTSkip("KATSUBEN_TEST_VRM が無い") }
@@ -136,12 +136,16 @@ final class VRMModelTests: XCTestCase {
         // 自動：強く言った所（左右の手をかわるがわる）と、高い声
         cells.append(try await settled { $0.cue = AvatarCue(intonation: 1, emphasis: 0.7, beat: 0) })
         cells.append(try await settled { $0.cue = AvatarCue(intonation: -1, emphasis: 0.7, beat: 1) })
-        // 顔のみ：体は動かさず、表情と頭だけ
-        let face = try await settled {
-            $0.mode = .face
-            $0.cue = AvatarCue(emphasis: 1, mood: AvatarMood(joy: 1, question: 1))
-        }
-        cells.append(face)
+        // 自動：体のアニメーションの姿勢。体の左の腕（画面の右側）を、横から上へ上げる
+        var raised = AvatarMotionPose()
+        raised.rotations[AvatarMotionBone.leftUpperArm.index] = simd_quatf(angle: 1.1, axis: SIMD3(0, 0, 1))
+        raised.rotations[AvatarMotionBone.rightUpperArm.index] = simd_quatf(angle: 1.2, axis: SIMD3(0, 0, 1))
+        let gesture = try await settled { $0.gesture = raised }
+        cells.append(gesture)
+        // 重みが 0 なら、ふだんの姿勢のまま
+        raised.weight = 0
+        let unused = try await settled { $0.gesture = raised }
+        cells.append(unused)
         // カメラ映像：頭を画面の右へ向け、体を傾け、画面右側の腕を横から上へ、左側の腕を前へ
         var body = AvatarBodyPose()
         body.head = 1
@@ -171,11 +175,13 @@ final class VRMModelTests: XCTestCase {
             for dy in stride(from: -90.0, through: 80.0, by: 6) where pixel(camera, x: handX + dx, y: handY + dy)[3] > 200 { found = true }
         }
         XCTAssertTrue(found, "上げた腕が映る")
-        // 顔のみでは、足もとが動かない（同じ時刻の、動きなしの絵と同じ）
-        let stillFeet = try await settled { $0.motion = 0 }
-        for x in stride(from: 60.0, to: 240.0, by: 12) {
-            XCTAssertEqual(pixel(face, x: x, y: 30)[3], pixel(stillFeet, x: x, y: 30)[3], "足もと x=\(x)")
+        // 体のアニメーションで上げた腕も、右上に映る。重みが 0 なら映らない
+        found = false
+        for dx in stride(from: -60.0, through: 30.0, by: 6) {
+            for dy in stride(from: -90.0, through: 80.0, by: 6) where pixel(gesture, x: handX + dx, y: handY + dy)[3] > 200 { found = true }
         }
+        XCTAssertTrue(found, "体のアニメーションで上げた腕が映る")
+        XCTAssertEqual(pixel(unused, x: handX, y: handY)[3], 0, "重みが 0 なら、腕は上がらない")
 
         if let out = env["KATSUBEN_TEST_OUT"] {
             var x: CGFloat = 0
@@ -189,6 +195,50 @@ final class VRMModelTests: XCTestCase {
             let cg = try XCTUnwrap(KatsubenCompositor.context.createCGImage(image, from: rect))
             let name = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
             try XCTUnwrap(NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: out).appendingPathComponent("vrm-modes-\(name).png"))
+        }
+    }
+
+    /// 読み込んだ体のアニメーション（FBX）を、アプリに入っているサンプルのモデルに写して描く。
+    /// KATSUBEN_TEST_FBX（アニメーションの入ったフォルダ）を入れたときだけ動く
+    func testGestureClips() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let folder = env["KATSUBEN_TEST_FBX"], !folder.isEmpty else { throw XCTSkip("KATSUBEN_TEST_FBX が無い") }
+        let clips = AvatarMotionLibrary.clips(in: URL(fileURLWithPath: folder, isDirectory: true))
+        XCTAssertFalse(clips.isEmpty)
+        let url = env["KATSUBEN_TEST_VRM"].map { URL(fileURLWithPath: $0) } ?? AvatarSample.available.first?.url
+        let model = try await AvatarModel.load(url: try XCTUnwrap(url))
+        let width = 220, height = 360, columns = 7
+        var rows: [[CIImage]] = []
+        for clip in clips {
+            var row: [CIImage] = []
+            for column in 0..<columns {
+                let local = clip.duration * Double(column) / Double(columns - 1)
+                // 同じ姿勢を少し続けて描いて、髪や服のゆれを落ち着かせる
+                var image: CIImage?
+                for i in 0..<6 {
+                    var request = AvatarModelRequest(time: 40 + Double(i) / 60, width: width, height: height, zoom: 0, mouth: 0.4, blink: 0, hop: 0, talk: 1, motion: 0.6)
+                    request.gesture = clip.pose(at: local)
+                    image = try await render(model, request)
+                }
+                row.append(try XCTUnwrap(image))
+            }
+            // 足もとは、枠の下のほうに映っている（体が浮いたり沈んだりしていない）
+            let feet = (0..<width).contains { pixel(row[0], x: CGFloat($0), y: CGFloat(height) * 0.06)[3] > 200 }
+            XCTAssertTrue(feet, "\(clip.name)：足もとが映る")
+            rows.append(row)
+        }
+        if let out = env["KATSUBEN_TEST_OUT"] {
+            var image = CIImage.empty()
+            for (r, row) in rows.enumerated() {
+                for (c, cell) in row.enumerated() {
+                    image = cell.transformed(by: CGAffineTransform(translationX: CGFloat(c * width), y: CGFloat((rows.count - 1 - r) * height))).composited(over: image)
+                }
+            }
+            let rect = CGRect(x: 0, y: 0, width: columns * width, height: rows.count * height)
+            image = image.composited(over: CIImage(color: CIColor(red: 0.35, green: 0.45, blue: 0.4)).cropped(to: rect))
+            let cg = try XCTUnwrap(KatsubenCompositor.context.createCGImage(image, from: rect))
+            try XCTUnwrap(NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: out).appendingPathComponent("vrm-gestures.png"))
+            print("CLIPS", clips.map(\.name))
         }
     }
 
@@ -295,12 +345,12 @@ final class VRMModelTests: XCTestCase {
             KatsubenCompositor.context.render(image, toBitmap: &data, rowBytes: w * 4, bounds: image.extent, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
             return (data, w, h)
         }
-        /// 絵のうち、モデルが映っている割合
+        /// モデルが映っている広さ（絵の高さを 1 として）。絵の幅は寄り具合で変わるので、幅では割らない
         func coverage(_ image: CIImage) -> Double {
             let map = bitmap(image)
             var filled = 0
             for i in stride(from: 3, to: map.data.count, by: 4) where map.data[i] > 128 { filled += 1 }
-            return Double(filled) / Double(map.width * map.height)
+            return Double(filled) / Double(map.height * map.height)
         }
         /// 絵の、いちばん下の数行にモデルが映っているか
         func touchesBottom(_ image: CIImage) -> Bool {

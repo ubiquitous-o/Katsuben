@@ -73,7 +73,7 @@ Source: https://github.com/openai/whisper
 
 ## 6. Avatar assets
 
-Katsuben bundles one sample 3D model. No other assets (Chara-sozai, Tachie, or 3D models) are bundled. It loads assets that you provide.
+Katsuben bundles one sample 3D model. No other assets (2D characters, 3D models, or body animations) are bundled. It loads assets that you provide.
 
 ### Sample 3D model (included in the app)
 
@@ -87,11 +87,11 @@ Katsuben bundles one sample 3D model. No other assets (Chara-sozai, Tachie, or 3
 
 - **Terms differ for each asset.** Follow the terms set by the asset's author for use in videos, commercial use (including monetization), credit, and modification.
 
-### Chara-sozai / Tachie
-- Folders in the "chara-sozai" layout distributed at nicotalk & Chara-sozai Haifusho (as of Chara-sozai Script Ver4) and folders in YukkuriMovieMaker4's "animated tachie" layout can be imported.
-- Katsuben does not use the "Chara-sozai Script". It reads the folder layout (the naming rules for part folders and files) and renders the figure with its own code.
-- **Most Chara-sozai materials prohibit redistribution.** An imported material is stored only on this Mac (`~/Library/Application Support/Katsuben/characters`) and is not included in the project (`.katsuben`). Do not pass the material itself to others.
-- Materials distributed at nicotalk & Chara-sozai Haifusho set conditions such as no commercial use (with exceptions such as ad revenue for individuals who do not belong to a company), a request to register the parent work, and compliance with the guidelines of the character's original work. Conditions differ by material and may change. Check the distribution page and the documents supplied with the material.
+### 2D characters
+- Character material folders (キャラ素材, "kyara-sozai") in the layout distributed at nicotalk (as of its script Ver4) and folders in YukkuriMovieMaker4's animated character layout (動く立ち絵) can be imported.
+- Katsuben does not use the nicotalk script (キャラ素材スクリプト). It reads the folder layout (the naming rules for part folders and files) and renders the figure with its own code.
+- **Most character materials prohibit redistribution.** An imported material is stored only on this Mac (`~/Library/Application Support/Katsuben/characters`) and is not included in the project (`.katsuben`). Do not pass the material itself to others.
+- Materials distributed at nicotalk set conditions such as no commercial use (with exceptions such as ad revenue for individuals who do not belong to a company), a request to register the parent work, and compliance with the guidelines of the character's original work. Conditions differ by material and may change. Check the distribution page and the documents supplied with the material.
 
 ### 3D models (VRM format)
 - Only 3D models in VRM format (VRM 0.x / 1.0) can be loaded.
@@ -101,7 +101,12 @@ Katsuben bundles one sample 3D model. No other assets (Chara-sozai, Tachie, or 3
 ### Where 3D models are stored
 - The 3D model you choose is copied into the project (`.katsuben`). Sharing the project also shares the model. Do not share a project that contains an asset whose redistribution is not allowed.
 
-### Camera motion analysis
-- When Motion from Camera is selected, the joint positions of the person in the camera video are read with the Vision framework in macOS. The analysis runs on this Mac, and neither the video nor the result is sent anywhere. The result is stored inside the project (`avatar/camera-motion.plist`).
+### Body animations (for 3D models)
+- No body animation files are bundled. Binary FBX files that use the Mixamo skeleton (mixamorig) can be imported. Only the bone motion is read.
+- Mixamo (Adobe) animations may be used in works such as videos, but redistributing the animation files themselves as assets is not permitted. Check the distributor's terms for the current conditions.
+- Imported files are stored only on this Mac (`~/Library/Application Support/Katsuben/animations`) and are not included in the project (`.katsuben`). Do not pass the files themselves to others.
 
-Sources: VRM license items https://vrm.dev/licenses/1.0/ ; Chara-sozai Script terms http://www.nicotalk.com/kiyaku.html ; YukkuriMovieMaker4 "animated tachie" https://manjubox.net/ymm4/faq/立ち絵機能/動く立ち絵の作り方/
+### Camera video analysis
+- When From Camera is selected for Animation, the joint positions and the shape of the face (mouth, eyes, brows) of the person in the camera video are read with the Vision framework in macOS. The analysis runs on this Mac, and neither the video nor the result is sent anywhere. The result (joint directions and numbers such as mouth opening and eye closure) is stored inside the project (`avatar/camera-motion.plist`). No face image or identifying feature is stored.
+
+Sources: guidance on Mixamo terms (Adobe Community) https://community.adobe.com/t5/mixamo-discussions/mixamo-faq-licensing-royalties-ownership-eula-and-tos/td-p/13234775 ; VRM license items https://vrm.dev/licenses/1.0/ ; nicotalk script terms (キャラ素材スクリプト利用規約) http://www.nicotalk.com/kiyaku.html ; YukkuriMovieMaker4 animated characters (動く立ち絵) https://manjubox.net/ymm4/faq/立ち絵機能/動く立ち絵の作り方/

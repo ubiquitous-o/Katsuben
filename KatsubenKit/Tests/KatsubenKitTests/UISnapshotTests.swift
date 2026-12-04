@@ -102,7 +102,17 @@ final class UISnapshotTests: XCTestCase {
                 ],
                 links: [URL(string: "https://vrm.dev/licenses/1.0/")!]
             )
-            // 動かし方は、カメラ映像の動き（この録画にはカメラ映像のファイルが無いので、その注意も出る）
+            // アニメーションは自動。体のアニメーションは、別の場所を置き場にして読み込む（実物のフォルダを指定したときだけ）
+            let animations = out.appendingPathComponent("ui-animations", isDirectory: true)
+            setenv("KATSUBEN_ANIMATIONS", animations.path, 1)
+            if let path = ProcessInfo.processInfo.environment["KATSUBEN_TEST_FBX"], !path.isEmpty {
+                try AvatarMotionLibrary.importFiles([URL(fileURLWithPath: path, isDirectory: true)])
+            }
+            model.manifest.avatar.motionMode = .auto
+            RunLoop.main.run(until: Date().addingTimeInterval(1.5))
+            let automatic = InspectorView(model: model, tab: .camera).frame(width: 330)
+            try snapshot(automatic.frame(height: 1300), size: CGSize(width: 330, height: 1300), to: out.appendingPathComponent("ui-avatar-vrm-auto-\(language.rawValue).png"))
+            // アニメーションは、カメラ映像から（この録画にはカメラ映像のファイルが無いので、その注意も出る）
             model.manifest.avatar.motionMode = .camera
             let vrm = InspectorView(model: model, tab: .camera).frame(width: 330)
             try snapshot(vrm.frame(height: 1300), size: CGSize(width: 330, height: 1300), to: out.appendingPathComponent("ui-avatar-vrm-\(language.rawValue).png"))

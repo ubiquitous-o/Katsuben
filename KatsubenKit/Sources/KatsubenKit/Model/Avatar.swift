@@ -12,7 +12,7 @@ public enum AvatarKind: String, Codable, CaseIterable, Sendable {
     /// 名前は、読み込める素材の形式での呼び方に合わせる
     public var label: String {
         switch self {
-        case .character: L("キャラ素材・動く立ち絵", "Chara-sozai / Tachie")
+        case .character: L("キャラ素材・動く立ち絵", "2D Character")
         case .vrm: L("3D モデル（VRM）", "3D Model (VRM)")
         }
     }
@@ -86,24 +86,22 @@ enum AvatarFraming: String, Codable {
     }
 }
 
-/// アバターの動かし方
+/// アバターのアニメーションの付け方
 public enum AvatarMotionMode: String, Codable, CaseIterable, Sendable {
-    /// 声の大きさ・抑揚と、字幕の言葉に合わせて、体を自動で動かす
+    /// 顔（口・目・表情）は、声と字幕の言葉から。体は、声と言葉に合わせて自動で動かす
+    /// （3D モデルは、読み込んだ体のアニメーションがあれば、それを使う）
     case auto
-    /// カメラ映像に映っている人の動き（頭・肩・腕）を写す
+    /// 顔も体も、カメラ映像に映っている人の動きを写す
     case camera
-    /// 体は動かさず、口・目・表情だけ動かす
-    case face
 
     public var label: String {
         switch self {
-        case .auto: L("自動（声と言葉）", "Automatic (Voice and Words)")
-        case .camera: L("カメラ映像の動き", "Motion from Camera")
-        case .face: L("顔のみ", "Face Only")
+        case .auto: L("自動", "Automatic")
+        case .camera: L("カメラ映像から", "From Camera")
         }
     }
 
-    /// 知らない方式が保存されていたら、自動にする
+    /// 知らない方式（以前あった「顔のみ」など）が保存されていたら、自動にする
     public init(from decoder: Decoder) throws {
         let raw = try decoder.singleValueContainer().decode(String.self)
         self = AvatarMotionMode(rawValue: raw) ?? .auto
@@ -146,10 +144,15 @@ public struct AvatarSettings: Codable, Equatable, Sendable {
     public var mirrored: Bool = false
     /// 口の感度（0...1）。大きいほど、小さな声でも口が開く
     public var sensitivity: Double = 0.5
-    /// 動きの大きさ（0...1）。話し始めの弾みと、呼吸のゆれ
+    /// 体の動きの感度（0...1）。カメラ映像から動かすときに、映像の人の動きをどれだけ大きく写すか
     public var motion: Double = 0.6
-    /// 動かし方（自動・カメラ映像・顔のみ）
+    /// アニメーションの付け方（自動・カメラ映像から）
     public var motionMode: AvatarMotionMode = .auto
+
+    /// 自動で動かすときの、動きの大きさ
+    public static let automaticMotion = 0.6
+    /// いまの付け方での、動きの大きさ（0...1）。感度を選べるのは、カメラ映像から動かすときだけ
+    public var motionAmount: Double { motionMode == .camera ? min(max(motion, 0), 1) : Self.automaticMotion }
 
     public init() {}
 

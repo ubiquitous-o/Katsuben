@@ -22,8 +22,8 @@ public struct AvatarCharacter: Sendable, Equatable {
 
         public var label: String {
             switch self {
-            case .nicotalk: L("キャラ素材（nicotalk）の形式", "Chara-sozai (nicotalk) format")
-            case .ymm4: L("動く立ち絵（YMM4）の形式", "Animated Tachie (YMM4) format")
+            case .nicotalk: L("キャラ素材（nicotalk）の形式", "nicotalk character material format")
+            case .ymm4: L("動く立ち絵（YMM4）の形式", "YMM4 animated character format")
             }
         }
     }
@@ -113,13 +113,15 @@ public struct AvatarCharacter: Sendable, Equatable {
         var presets: [Preset] = []
         if let all = subfolder(named: "全", in: directory),
            let names = try? files.contentsOfDirectory(atPath: all.path),
-           let name = names.first(where: { $0.lowercased() == "セット.txt" }) {
+           let name = names.first(where: { $0.lowercased() == "セット.txt" }),
+           isPlainFile(all.appendingPathComponent(name)) {
             presets = Self.presets(at: all.appendingPathComponent(name), items: items)
         }
 
         let names = (try? files.contentsOfDirectory(atPath: directory.path)) ?? []
         let documents = names.filter { !$0.hasPrefix(".") && $0.lowercased().hasSuffix(".txt") }.sorted()
             .map { directory.appendingPathComponent($0) }
+            .filter(isPlainFile)
         return AvatarCharacter(name: directory.lastPathComponent, directory: directory, format: format, size: size, items: items, presets: presets, documents: documents)
     }
 
@@ -140,20 +142,38 @@ public struct AvatarCharacter: Sendable, Equatable {
         return .nicotalk
     }
 
+    /// ふつうのファイルか（フォルダでも、リンクでもない）。
+    /// 素材は人から受け取ることがある。リンクを使って、素材の外のファイルを読ませるものは受け付けない
+    static func isPlainFile(_ url: URL) -> Bool {
+        guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]) else { return false }
+        return values.isRegularFile == true && values.isSymbolicLink != true
+    }
+
+    /// ふつうのフォルダか（リンクでない）
+    static func isPlainFolder(_ url: URL) -> Bool {
+        guard let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]) else { return false }
+        return values.isDirectory == true && values.isSymbolicLink != true
+    }
+
+    /// 付いている文書を開いてよいか。素材のフォルダの直下にある、ふつうのファイルだけ
+    public func canOpen(_ document: URL) -> Bool {
+        documents.contains(document) && document.pathExtension.lowercased() == "txt"
+            && Self.isPlainFile(document) && Project.isContained(document.lastPathComponent, in: directory)
+    }
+
     /// 名前が name のフォルダ
     static func subfolder(named name: String, in directory: URL) -> URL? {
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path),
               let match = names.first(where: { $0 == name })
         else { return nil }
         let url = directory.appendingPathComponent(match, isDirectory: true)
-        var isDirectory: ObjCBool = false
-        return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) && isDirectory.boolValue ? url : nil
+        return isPlainFolder(url) ? url : nil
     }
 
-    /// フォルダの中の PNG の名前
+    /// フォルダの中の PNG の名前。ふつうのファイルだけ
     static func pngNames(in folder: URL) -> [String] {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-        return names.filter { !$0.hasPrefix(".") && $0.lowercased().hasSuffix(".png") }
+        return names.filter { !$0.hasPrefix(".") && $0.lowercased().hasSuffix(".png") && isPlainFile(folder.appendingPathComponent($0)) }
     }
 
     /// ファイル名を、番号と、そのあとの文字に分ける。"00a.png" → ("00", "a")。番号で始まらない名前は nil
@@ -229,7 +249,7 @@ public struct AvatarCharacter: Sendable, Equatable {
 
     /// セットの定義を読む。「01=顔00-眉00-目00-口00-体00-後00-他00」の形。素材に無い番号は入れない
     static func presets(at url: URL, items: [AvatarPart: [Item]]) -> [Preset] {
-        guard let data = try? Data(contentsOf: url), data.count < 1_000_000 else { return [] }
+        guard isPlainFile(url), let data = try? Data(contentsOf: url), data.count < 1_000_000 else { return [] }
         // 古い素材は Shift_JIS、新しいものは UTF-8 のことがある
         guard let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .shiftJIS) else { return [] }
         var presets: [Preset] = []
@@ -316,7 +336,7 @@ public struct AvatarCharacter: Sendable, Equatable {
 
     /// 「名前=値」の行を読む。無いファイルなら空
     private static func ini(at url: URL) -> [String: String] {
-        guard let data = try? Data(contentsOf: url), data.count < 100_000,
+        guard isPlainFile(url), let data = try? Data(contentsOf: url), data.count < 100_000,
               let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .shiftJIS)
         else { return [:] }
         var values: [String: String] = [:]
@@ -443,7 +463,7 @@ public enum AvatarCharacterLibrary {
         public var errorDescription: String? {
             switch self {
             case .noParts:
-                L("キャラ素材のフォルダではありません。「体」「目」「口」などのフォルダが入ったフォルダを選択してください。", "This is not a layered character folder. Choose a folder that contains part folders such as 体, 目 and 口.")
+                L("キャラ素材のフォルダではありません。「体」「目」「口」などのフォルダが入ったフォルダを選択してください。", "This is not a 2D character folder. Choose a folder that contains part folders such as 体, 目 and 口.")
             case .tooLarge:
                 L("素材が大きすぎるため、読み込めません。", "The material is too large to import.")
             }
@@ -480,6 +500,8 @@ public enum AvatarCharacterLibrary {
             var total = 0
             var count = 0
             func copy(_ url: URL, to folder: URL) throws {
+                // フォルダやリンクは、コピーしない（リンクの先の、素材と関係ないファイルを取り込まないように）
+                guard AvatarCharacter.isPlainFile(url) else { return }
                 total += (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
                 count += 1
                 guard total <= 2_000_000_000, count <= 20000 else { throw ImportError.tooLarge }
@@ -489,10 +511,7 @@ public enum AvatarCharacterLibrary {
                 let target = temporary.appendingPathComponent(name, isDirectory: true)
                 try files.createDirectory(at: target, withIntermediateDirectories: true)
                 for name in try files.contentsOfDirectory(atPath: folder.path) where !name.hasPrefix(".") && wanted(name.lowercased()) {
-                    var isDirectory: ObjCBool = false
-                    let url = folder.appendingPathComponent(name)
-                    guard files.fileExists(atPath: url.path, isDirectory: &isDirectory), !isDirectory.boolValue else { continue }
-                    try copy(url, to: target)
+                    try copy(folder.appendingPathComponent(name), to: target)
                 }
             }
             for part in AvatarPart.allCases {

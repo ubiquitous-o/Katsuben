@@ -189,10 +189,80 @@ final class AvatarMotionTests: XCTestCase {
         XCTAssertEqual(CameraMotionAnalyzer.poses(from: [nil, nil, nil]), [.none, .none, .none])
     }
 
+    /// 顔の形（口・目・眉）から、口の開き・目の閉じ具合・笑顔・眉の高さへ
+    func testFaceFromLandmarks() {
+        let rate = Int(AvatarBodyTrack.rate)
+        func person(mouth: Float = 0.03, eye: Float = 0.3, width: Float = 0.8, brow: Float? = 0.3) -> CameraMotionAnalyzer.Frame {
+            var frame = self.person()
+            frame.face = .init(mouth: mouth, eye: eye, width: width, brow: brow)
+            return frame
+        }
+        // 0〜4 秒は口を閉じている。4〜6 秒は口を開ける。6〜8 秒は目を閉じる。8〜10 秒は笑って眉を上げる。
+        // 10〜11 秒は顔の細かい所が読み取れない。11〜13 秒は口を閉じている
+        var frames: [CameraMotionAnalyzer.Frame?] = []
+        frames += (0..<4 * rate).map { _ in person() }
+        frames += (0..<2 * rate).map { _ in person(mouth: 0.4) }
+        frames += (0..<2 * rate).map { _ in person(eye: 0.08) }
+        frames += (0..<2 * rate).map { _ in person(width: 1.0, brow: 0.4) }
+        frames += (0..<rate).map { _ in self.person() }
+        frames += (0..<2 * rate).map { _ in person() }
+        let poses = CameraMotionAnalyzer.poses(from: frames)
+
+        let quiet = poses[2 * rate]
+        XCTAssertEqual(quiet.face, 1, accuracy: 0.01)
+        XCTAssertEqual(quiet.mouth, 0, accuracy: 0.01)
+        XCTAssertEqual(quiet.eyes, 0, accuracy: 0.01)
+        XCTAssertEqual(quiet.smile, 0, accuracy: 0.01)
+        XCTAssertEqual(quiet.brow, 0, accuracy: 0.02)
+        XCTAssertGreaterThan(poses[5 * rate].mouth, 0.9, "口を開ける")
+        XCTAssertEqual(poses[5 * rate].eyes, 0, accuracy: 0.01)
+        XCTAssertGreaterThan(poses[7 * rate].eyes, 0.9, "目を閉じる")
+        XCTAssertEqual(poses[7 * rate].mouth, 0, accuracy: 0.01)
+        XCTAssertGreaterThan(poses[9 * rate].smile, 0.8, "笑う")
+        XCTAssertGreaterThan(poses[9 * rate].brow, 0.8, "眉を上げる")
+        // 読み取れないあいだは、確かさが下がる（体は映ったまま）
+        XCTAssertLessThan(poses[10 * rate + rate / 2].face, 0.5)
+        XCTAssertEqual(poses[10 * rate + rate / 2].torso, 1, accuracy: 0.01)
+        XCTAssertEqual(poses[12 * rate].face, 1, accuracy: 0.05)
+        // 顔が 1 回も読み取れなければ、使わない
+        XCTAssertEqual(CameraMotionAnalyzer.poses(from: (0..<rate).map { _ in self.person() })[rate / 2].face, 0)
+
+        // 体が見つからず、顔だけ読み取れた映像でも使う
+        var only = CameraMotionAnalyzer.Frame()
+        only.face = .init(mouth: 0.5, eye: 0.3, width: 0.8)
+        let alone = CameraMotionAnalyzer.poses(from: (0..<2 * rate).map { $0 < rate ? person() : only })
+        XCTAssertEqual(alone[rate + rate / 2].face, 1, accuracy: 0.05)
+        XCTAssertGreaterThan(alone[rate + rate / 2].mouth, 0.9)
+
+        // 口の感度は、映像の口の開きにも掛かる（50% で、そのまま）
+        var manifest = ProjectManifest()
+        manifest.media.duration = 13
+        manifest.avatar.enabled = true
+        manifest.avatar.motionMode = .camera
+        var half = AvatarBodyPose()
+        half.face = 1
+        half.mouth = 0.4
+        let track = AvatarBodyTrack(key: "test", poses: [AvatarBodyPose](repeating: half, count: 13 * rate + 1))
+        func mouth(_ sensitivity: Double) -> Float? {
+            manifest.avatar.sensitivity = sensitivity
+            return FrameRenderer.avatarBodyPose(time: 1, state: RenderState(manifest: manifest, events: RecordedEvents(), body: track))?.mouth
+        }
+        XCTAssertEqual(try XCTUnwrap(mouth(0.5)), 0.4, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(mouth(1)), 0.8, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(mouth(0)), 0.2, accuracy: 0.001)
+        manifest.avatar.motionMode = .auto
+        XCTAssertNil(mouth(0.5), "自動のときは、映像の顔を使わない")
+    }
+
     func testBodyTrackStorage() throws {
         var a = AvatarBodyPose()
         a.torso = 1
         a.lean = 0.1
+        a.face = 1
+        a.mouth = 0.5
+        a.eyes = 0.25
+        a.smile = 0.75
+        a.brow = -0.5
         a.screenRight = .init(upper: SIMD3(1, 0, 0), lower: SIMD3(0, 1, 0), weight: 1, lowerWeight: 1)
         var b = a
         b.lean = 0.3

@@ -376,12 +376,17 @@ struct InspectorView: View {
                 SliderRow(title: L("大きさ", "Size"), value: $model.manifest.avatar.size, range: 0.1...0.9, format: percent)
                 SliderRow(title: L("左右マージン", "Horizontal Margin"), value: $model.manifest.avatar.marginX, range: -0.15...0.3, format: percent)
                 SliderRow(title: L("上下マージン", "Vertical Margin"), value: $model.manifest.avatar.marginY, range: -0.3...0.3, format: percent)
-                SliderRow(title: L("口の感度", "Mouth Sensitivity"), value: $model.manifest.avatar.sensitivity, range: 0...1, format: percent)
-                Picker(L("動き", "Motion Style"), selection: $model.manifest.avatar.motionMode) {
+                Picker(L("アニメーション", "Animation"), selection: $model.manifest.avatar.motionMode) {
                     ForEach(AvatarMotionMode.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
-                SliderRow(title: L("動きの大きさ", "Motion"), value: $model.manifest.avatar.motion, range: 0...1, format: percent)
+                SliderRow(title: L("口の感度", "Mouth Sensitivity"), value: $model.manifest.avatar.sensitivity, range: 0...1, format: percent)
+                if model.manifest.avatar.motionMode == .camera {
+                    SliderRow(title: L("体の動きの感度", "Body Sensitivity"), value: $model.manifest.avatar.motion, range: 0...1, format: percent)
+                }
                 avatarMotionNote
+                if model.manifest.avatar.kind == .vrm, model.manifest.avatar.motionMode == .auto {
+                    avatarMotionRows
+                }
                 if model.isMeasuringVoice {
                     HStack(spacing: 6) {
                         ProgressView().controlSize(.small)
@@ -396,7 +401,36 @@ struct InspectorView: View {
         }
     }
 
-    /// 選んでいる動かし方の説明と、カメラ映像の解析の進み具合
+    /// 3D モデルの体に付けるアニメーション（この Mac に読み込んだもの）
+    @ViewBuilder
+    private var avatarMotionRows: some View {
+        let clips = model.avatarMotions
+        LabeledContent(L("体のアニメーション", "Body Animations")) {
+            HStack(spacing: 8) {
+                if model.isLoadingAvatarMotions { ProgressView().controlSize(.small) }
+                Menu(clips.isEmpty ? L("未読み込み", "None") : L("\(clips.count) 本を読み込み済み", "\(clips.count) Imported")) {
+                    Button(L("ファイルを選択…", "Choose Files…")) { model.importAvatarMotions() }
+                    Button(L("Finder に表示", "Show in Finder")) { model.revealAvatarMotions() }
+                    if !clips.isEmpty {
+                        Section(L("読み込み済み（使用する場面）", "Imported (Used For)")) {
+                            ForEach(clips) { clip in
+                                Text("\(clip.name)（\(clip.category.label)）")
+                            }
+                        }
+                    }
+                }
+                .controlSize(.small)
+                .fixedSize()
+            }
+        }
+        Text(clips.isEmpty
+            ? L("体のアニメーションを読み込むと、話しているあいだの体の動きに使用します。未読み込みのあいだは、声に合わせた簡易の動きになります。Mixamo の骨格を使用した FBX ファイル（バイナリ形式）を読み込めます。ファイルはこの Mac の中にだけ保存し、プロジェクトには含めません。", "Imported body animations are used for the body while speaking. Until some are imported, a simple motion that follows the voice is used. Binary FBX files that use the Mixamo skeleton can be imported. The files are stored only on this Mac and are not included in the project.")
+            : L("話しているあいだ、読み込んだアニメーションを順に割り当てます。使用する場面は、ファイル名から判定します（例：Waving はあいさつ、Agreeing は同意）。字幕の言葉に合う場面があれば、その言葉の位置で使用します。ファイルはこの Mac の中にだけ保存し、プロジェクトには含めません。アニメーションの利用条件は、配布元の規約に従ってください。", "While speaking, the imported animations are assigned in turn. What each is used for is judged from its file name (for example, Waving for greetings and Agreeing for agreement). When the words in a caption match one, it is used at that caption. The files are stored only on this Mac and are not included in the project. Follow the terms of the source of each animation."))
+            .font(.caption)
+            .foregroundStyle(.secondary)
+    }
+
+    /// 選んでいるアニメーションの付け方の説明と、カメラ映像の解析の進み具合
     @ViewBuilder
     private var avatarMotionNote: some View {
         let layered = model.manifest.avatar.kind != .vrm
@@ -404,7 +438,7 @@ struct InspectorView: View {
         case .auto:
             Text(layered
                 ? L("声の大きさと抑揚、字幕の言葉（喜び・怒り・悲しみ・驚き・問いかけ）に合わせて、全体が動きます。", "The whole figure moves with the loudness and intonation of the voice and with the words in the captions (joy, anger, sorrow, surprise, questions).")
-                : L("声の大きさと抑揚、字幕の言葉（喜び・怒り・悲しみ・驚き・問いかけ）に合わせて、表情・頭・腕・足が動きます。", "The expression, head, arms and legs move with the loudness and intonation of the voice and with the words in the captions (joy, anger, sorrow, surprise, questions)."))
+                : L("口と表情は、声の大きさと抑揚、字幕の言葉（喜び・怒り・悲しみ・驚き・問いかけ）に合わせて動きます。体は、話しているあいだ、体のアニメーションで動きます。", "The mouth and expression move with the loudness and intonation of the voice and with the words in the captions (joy, anger, sorrow, surprise, questions). The body moves with the body animations while speaking."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
         case .camera:
@@ -419,14 +453,8 @@ struct InspectorView: View {
                 }
             }
             Text(layered
-                ? L("カメラ映像に映っている人の、体の傾きと左右の動きを写します。解析はこの Mac の中で行います。人が映っていないあいだは、自動の動きになります。", "Copies the lean and side-to-side movement of the person in the camera video. The analysis runs on this Mac. While no person is visible, automatic motion is used.")
-                : L("カメラ映像に映っている人の、頭の向き・肩の傾き・腕の動きを写します。解析はこの Mac の中で行います。映っていない部分は、自動の動きになります。", "Copies the head direction, shoulder lean and arm movement of the person in the camera video. The analysis runs on this Mac. Parts that are not visible use automatic motion."))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        case .face:
-            Text(layered
-                ? L("絵の位置は動かしません。口とまばたきに加えて、字幕の言葉に合わせた目・眉・口の差し替え（キャラ素材の「感情ごとの表情」）だけ動きます。", "The figure stays in place. Besides the mouth and blinking, only the eye, brow and mouth swaps that follow the words in the captions (Expressions by Emotion for layered characters) are applied.")
-                : L("体・腕・足は動かしません。声の抑揚と字幕の言葉に合わせて、表情と頭だけが動きます。", "The body, arms and legs stay still. Only the expression and head move with the intonation of the voice and the words in the captions."))
+                ? L("カメラ映像に映っている人の、口の開き・まばたき・体の傾き・左右の動きを写します。解析はこの Mac の中で行います。顔や体が映っていないあいだは、自動の動きになります。", "Copies the mouth opening, blinking, lean and side-to-side movement of the person in the camera video. The analysis runs on this Mac. While the face or body is not visible, automatic motion is used.")
+                : L("カメラ映像に映っている人の、口の開き・まばたき・表情・頭の向き・肩の傾き・腕の動きを写します。解析はこの Mac の中で行います。映っていない部分は、自動の動きになります。", "Copies the mouth opening, blinking, expression, head direction, shoulder lean and arm movement of the person in the camera video. The analysis runs on this Mac. Parts that are not visible use automatic motion."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -459,16 +487,28 @@ struct InspectorView: View {
     private var avatarCharacterRows: some View {
         LabeledContent(L("素材", "Material")) {
             HStack(spacing: 8) {
-                Picker("", selection: Binding(
-                    get: { model.manifest.avatar.character },
-                    set: { model.selectAvatarCharacter($0) }
-                )) {
-                    Text(L("未選択", "None")).tag(String?.none)
-                    ForEach(avatarCharacterChoices, id: \.self) { Text($0).tag(String?.some($0)) }
+                if model.manifest.avatar.character != nil {
+                    Button {
+                        model.selectAvatarCharacter(nil)
+                    } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
+                    }
+                    .buttonStyle(.plain)
+                    .help(L("素材を解除", "Remove Material"))
                 }
-                .labelsHidden()
-                Button(L("フォルダを読み込む…", "Import Folder…")) { model.importAvatarCharacter() }
-                    .controlSize(.small)
+                // フォルダを選ぶか、この Mac に読み込んである素材を使うかを、ここで選ぶ
+                Menu(model.manifest.avatar.character ?? L("未選択", "None")) {
+                    Button(L("フォルダを選択…", "Choose Folder…")) { model.importAvatarCharacter() }
+                    if !avatarCharacterChoices.isEmpty {
+                        Section(L("読み込み済みの素材を使用", "Use an Imported Material")) {
+                            ForEach(avatarCharacterChoices, id: \.self) { name in
+                                Button(name) { model.selectAvatarCharacter(name) }
+                            }
+                        }
+                    }
+                }
+                .controlSize(.small)
+                .fixedSize()
             }
         }
         .onAppear { model.refreshAvatarCharacters() }
@@ -505,7 +545,9 @@ struct InspectorView: View {
             avatarMoodRows(character)
             HStack(spacing: 8) {
                 ForEach(character.documents, id: \.self) { document in
-                    Button(document.deletingPathExtension().lastPathComponent) { NSWorkspace.shared.open(document) }
+                    Button(document.deletingPathExtension().lastPathComponent) {
+                        if character.canOpen(document) { NSWorkspace.shared.open(document) }
+                    }
                         .controlSize(.small)
                         .help(L("素材に付属の文書を開く", "Open the document supplied with the material"))
                 }
@@ -513,11 +555,11 @@ struct InspectorView: View {
                     .controlSize(.small)
             }
         } else if let name = model.manifest.avatar.character {
-            Text(L("この Mac に素材「\(name)」がありません。素材のフォルダを読み込み直してください。", "The material “\(name)” is not on this Mac. Import its folder again."))
+            Text(L("この Mac に素材「\(name)」がありません。素材のフォルダを選択し直してください。", "The material “\(name)” is not on this Mac. Choose its folder again."))
                 .font(.caption)
                 .foregroundStyle(.orange)
         }
-        Text(L("nicotalk の「キャラ素材」（キャラ素材スクリプト Ver4 相当の構成）と、ゆっくり MovieMaker4 の「動く立ち絵」のフォルダを読み込めます。音声に合わせて口が動き、まばたきします（「動く」と付いた目・口のみ）。素材はこの Mac の中にだけ保存し、プロジェクトには含めません。利用条件（商用利用、クレジット表記、再配布の禁止など）は、素材ごとの規約と、キャラクターの原作のガイドラインに従ってください。", "Folders in nicotalk’s “chara-sozai” layout (as of Chara-sozai Script Ver4) and YukkuriMovieMaker4’s “animated tachie” layout can be imported. The mouth moves with the audio and the eyes blink (only eyes and mouths marked “animated”). The material is stored only on this Mac and is not included in the project. Follow each material’s terms (commercial use, credit, no redistribution and so on) and the guidelines of the character’s original work."))
+        Text(L("nicotalk の「キャラ素材」（キャラ素材スクリプト Ver4 相当の構成）と、ゆっくり MovieMaker4 の「動く立ち絵」のフォルダを読み込めます。音声に合わせて口が動き、まばたきします（「動く」と付いた目・口のみ）。素材はこの Mac の中にだけ保存し、プロジェクトには含めません。利用条件（商用利用、クレジット表記、再配布の禁止など）は、素材ごとの規約と、キャラクターの原作のガイドラインに従ってください。", "Character material folders in the nicotalk layout (“kyara-sozai”, as of script Ver4) and in YukkuriMovieMaker4’s animated character layout (“ugoku tachie”) can be used. The mouth moves with the audio and the eyes blink (only eyes and mouths marked “animated”). The material is stored only on this Mac and is not included in the project. Follow each material’s terms (commercial use, credit, no redistribution and so on) and the guidelines of the character’s original work."))
             .font(.caption)
             .foregroundStyle(.secondary)
     }
