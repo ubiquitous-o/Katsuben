@@ -35,7 +35,9 @@ enum GLBRepair {
         var body = Data()
         for chunk in chunks {
             let padding = (4 - chunk.body.count % 4) % 4
-            append(UInt32(chunk.body.count + padding), to: &body)
+            // 4 GB に近いチャンクは、詰め物を足すと長さを書けない。直さずに返す
+            guard let padded = UInt32(exactly: chunk.body.count + padding) else { return data }
+            append(padded, to: &body)
             append(chunk.type, to: &body)
             body.append(data.subdata(in: (data.startIndex + chunk.body.lowerBound)..<(data.startIndex + chunk.body.upperBound)))
             // 決まりの詰め物は、JSON が空白、それ以外が 0
