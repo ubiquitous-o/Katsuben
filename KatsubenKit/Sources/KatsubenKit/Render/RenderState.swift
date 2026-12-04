@@ -64,7 +64,7 @@ public struct RenderState: Sendable {
     /// model は読み込み済みの 3D モデル。3D モデルのアバターを出すときだけ使う。
     /// character は調べ終えたキャラ素材。キャラ素材のアバターを出すときだけ使う。
     /// body はカメラ映像から読み取った姿勢。カメラ映像の動きを写すときだけ使う。
-    /// motions は体のアニメーション（アプリに入っているものと、読み込んだもの）。3D モデルを自動で動かすときだけ使う
+    /// motions は体のアニメーション（アプリに入っているもの）。3D モデルを自動で動かすときだけ使う
     public init(manifest: ProjectManifest, events: RecordedEvents, directory: URL? = nil, voice: VoiceLevels? = nil, model: (any AvatarModelSource)? = nil, character: AvatarCharacter? = nil, body: AvatarBodyTrack? = nil, motions: [AvatarMotionClip] = []) {
         self.manifest = manifest
         self.events = events
@@ -81,7 +81,7 @@ public struct RenderState: Sendable {
             avatarModel = manifest.avatar.kind == .vrm ? model : nil
             if avatarModel != nil, manifest.avatar.motionMode == .auto, !motions.isEmpty {
                 avatarMotion = AvatarMotionPlan(
-                    clips: motions, track: avatar, captions: audible ? manifest.captions.segments : [], duration: manifest.media.duration
+                    clips: motions, track: avatar, duration: manifest.media.duration, end: timeMap.pieces.last?.sourceEnd
                 )
             }
             avatarLook = manifest.avatar.kind == .character && character?.name == manifest.avatar.character

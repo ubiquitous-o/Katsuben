@@ -231,6 +231,10 @@ public struct AvatarSettings: Codable, Equatable, Sendable {
         return 1
     }
 
+    /// 横を示す体のアニメーションで、体の右の手を上げるか。画面の内側を示すようにする：
+    /// アバターが画面の右側にいれば、向かって左の手。そのほかは、向かって右の手。左右反転していれば、逆の手になる
+    public var pointsWithRightHand: Bool { anchor.isRight != mirrored }
+
     /// キャラ素材の、選んでいる部品の番号。重ねないなら nil
     public func part(_ part: AvatarPart) -> String? { parts[part.rawValue] }
 }

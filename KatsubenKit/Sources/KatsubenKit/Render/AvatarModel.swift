@@ -664,7 +664,10 @@ private final class AvatarStage {
         return stops[stops.count - 1].1
     }
 
-    private func frame(_ request: AvatarModelRequest) {
+    /// spread は、表示範囲の高さを 1 とした、描く絵の高さ。カメラの位置は変えずに、映す角度だけ広げる
+    private func frame(_ request: AvatarModelRequest, spread: Float) {
+        let half = Self.fieldOfView / 2 * .pi / 180
+        camera.camera.fieldOfViewInDegrees = 2 * atan(tan(half) * max(spread, 1)) * 180 / .pi
         let bottom = lowerEdge(request.zoom)
         let upper = top + (top - bottom) * 0.06
         let visible = upper - bottom
@@ -690,13 +693,17 @@ private final class AvatarStage {
     }
 
     private func draw(_ request: AvatarModelRequest, completion: @escaping @Sendable (CIImage?) -> Void) throws {
-        guard request.width > 0, request.height > 0, request.width <= 8192, request.height <= 8192,
-              let texture = texture(width: request.width, height: request.height)
+        // 余白は上にだけ欲しいが、カメラは上下に同じだけ広げて描く（見え方を変えないため）。下の余白は、あとで捨てる
+        let side = max(request.side, 0)
+        let extra = max(request.top, 0)
+        guard request.width > 0, request.height > 0, side <= 8192, extra <= 8192,
+              request.width + side * 2 <= 8192, request.height + extra * 2 <= 8192,
+              let texture = texture(width: request.width + side * 2, height: request.height + extra * 2)
         else {
             completion(nil)
             return
         }
-        frame(request)
+        frame(request, spread: Float(request.height + extra * 2) / Float(request.height))
         pose(request)
         simulate(to: request.time)
         entity.waitForMToonParameterWrites()
@@ -705,14 +712,15 @@ private final class AvatarStage {
         let commands = commands
         let output = try RealityRenderer.CameraOutput(.singleProjection(colorTexture: texture))
         try renderer.updateAndRender(deltaTime: 0, cameraOutput: output, onComplete: { _ in
-            Self.read(texture, device: device, commands: commands, completion: completion)
+            Self.read(texture, dropping: extra, device: device, commands: commands, completion: completion)
         })
     }
 
-    /// 描いた絵を、GPU からメモリへ写して渡す。描く先は次のフレームで使い回すので、写しを作る
-    private nonisolated static func read(_ texture: any MTLTexture, device: any MTLDevice, commands: any MTLCommandQueue, completion: @escaping @Sendable (CIImage?) -> Void) {
+    /// 描いた絵を、GPU からメモリへ写して渡す。描く先は次のフレームで使い回すので、写しを作る。
+    /// dropping は、下の端から捨てる行の数
+    private nonisolated static func read(_ texture: any MTLTexture, dropping: Int, device: any MTLDevice, commands: any MTLCommandQueue, completion: @escaping @Sendable (CIImage?) -> Void) {
         let width = texture.width
-        let height = texture.height
+        let height = max(texture.height - dropping, 1)
         let bytesPerRow = width * 4
         let length = bytesPerRow * height
         guard let buffer = device.makeBuffer(length: length, options: .storageModeShared),

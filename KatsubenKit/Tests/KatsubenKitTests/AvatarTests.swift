@@ -654,8 +654,26 @@ final class AvatarTests: XCTestCase {
         XCTAssertLessThan(c.b, 20)
         c = color(image, canvas: canvas, x: origin.x + size.width / 2, y: origin.y + 3)
         XCTAssertGreaterThan(c.g, 240, "全身は、下の端まで出す")
+        // 絵には、表示範囲の外の余白が付いている（腕を広げたり上げたりしても切れないように）。置く場所は表示範囲で決まる
+        let padding = FrameRenderer.avatarModelPadding(zoom: 0, width: full.width, height: full.height)
+        XCTAssertEqual(padding.side, 50)
+        XCTAssertEqual(padding.top, 41)
         c = color(image, canvas: canvas, x: origin.x - 6, y: origin.y + size.height / 2)
-        XCTAssertGreaterThan(c.b, 240, "絵の外は背景のまま")
+        XCTAssertGreaterThan(c.g, 240, "表示範囲の外の余白にも、絵が出る")
+        c = color(image, canvas: canvas, x: origin.x - CGFloat(padding.side) - 6, y: origin.y + size.height / 2)
+        XCTAssertGreaterThan(c.b, 240, "余白の外は背景のまま")
+        c = color(image, canvas: canvas, x: origin.x + size.width / 2, y: origin.y + size.height + CGFloat(padding.top) - 4)
+        XCTAssertGreaterThan(c.g, 240, "上の余白にも、絵が出る")
+        c = color(image, canvas: canvas, x: origin.x + size.width / 2, y: origin.y + size.height + CGFloat(padding.top) + 6)
+        XCTAssertGreaterThan(c.b, 240)
+        // 寄るほど、体に対する余白は大きくなる。顔に寄った範囲では頭打ち
+        let half = FrameRenderer.avatarModelPadding(zoom: 0.5, width: 220, height: 245)
+        XCTAssertGreaterThan(half.side, padding.side)
+        XCTAssertGreaterThan(half.top, padding.top)
+        let face = FrameRenderer.avatarModelPadding(zoom: 1, width: 245, height: 245)
+        XCTAssertEqual(face.side, 294)
+        XCTAssertEqual(face.top, 196)
+        XCTAssertEqual(FrameRenderer.avatarModelPadding(zoom: 0, width: 0, height: 0).side, 0)
 
         // 体の途中で切れる範囲では、下の端をぼかして消す
         manifest.avatar.zoom = 0.5
@@ -977,7 +995,7 @@ final class AvatarTests: XCTestCase {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.002) {
                 // 口の開きを、青の濃さに入れて返す
                 let color = CIColor(red: 0, green: 1, blue: CGFloat(request.mouth))
-                completion(CIImage(color: color).cropped(to: CGRect(x: 0, y: 0, width: request.width, height: request.height)))
+                completion(CIImage(color: color).cropped(to: CGRect(x: 0, y: 0, width: request.width + request.side * 2, height: request.height + request.top)))
             }
         }
     }

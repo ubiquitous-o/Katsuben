@@ -73,7 +73,7 @@ Katsuben は VOICEVOX を同梱していません。利用者が VOICEVOX アプ
 
 ## 6. アバターに使用する素材
 
-Katsuben は、サンプルの 3D モデル 1 点と、Katsuben のために作成した体のアニメーションを同梱しています。それ以外の素材（キャラ素材、動く立ち絵、3D モデル、ほかの配布元の体のアニメーション）は同梱していません。利用者が用意した素材を読み込みます。
+Katsuben は、サンプルの 3D モデル 1 点と、Katsuben のために作成した体のアニメーションを同梱しています。それ以外の素材（キャラ素材、動く立ち絵、3D モデル）は同梱していません。利用者が用意した素材を読み込みます。
 
 ### サンプルの 3D モデル（アプリに含まれます）
 
@@ -102,12 +102,10 @@ Katsuben は、サンプルの 3D モデル 1 点と、Katsuben のために作�
 - 選択した 3D モデルは、プロジェクト（`.katsuben`）の中と、この Mac の中（`~/Library/Application Support/Katsuben/avatar-models`）にコピーされます。プロジェクトを第三者に渡すと、素材も渡ることになります。再配布が許可されていない素材を含むプロジェクトは、共有しないでください。
 
 ### 体のアニメーション（3D モデル用）
-- アプリに入っている体のアニメーション（待機、会話、あいさつなど）は、Katsuben のために作成したものです（Katsuben のコードの一部で、MIT ライセンス）。ほかの配布物のデータは含みません。
-- ほかの配布元のアニメーションのファイルは、同梱していません。Mixamo の骨格（mixamorig）を使用した、バイナリ形式の FBX ファイルを読み込めます。読み込むのは骨の動きだけです。
-- Mixamo（Adobe）のアニメーションは、動画などの作品に使用できますが、アニメーションのファイルそのものを素材として再配布することは認められていません。最新の条件は、配布元の規約で確認してください。
-- 読み込んだファイルは、この Mac の中（`~/Library/Application Support/Katsuben/animations`）にだけ保存し、プロジェクト（`.katsuben`）には含めません。ファイルそのものを第三者に渡さないでください。
+- アプリに入っている体のアニメーション（待機、会話、あいさつ）は、Katsuben のために作成したものです（Katsuben のコードの一部で、MIT ライセンス）。ほかの配布物のデータは含みません。
+- アニメーションのファイルを読み込む機能はありません。
 
 ### カメラ映像の解析
 - アニメーションで「カメラ映像から」を選択すると、カメラ映像に映っている人の関節の位置と、顔の形（口・目・眉）を、macOS の Vision で読み取ります。解析はこの Mac の中で行い、映像や解析結果を外部に送信しません。解析結果（関節の向きと、口の開き・目の閉じ具合などの数値）は、プロジェクトの中（`avatar/camera-motion.plist`）に保存します。顔の画像や、個人を識別するための特徴は保存しません。
 
-出典：Mixamo の利用条件の案内（Adobe Community） https://community.adobe.com/t5/mixamo-discussions/mixamo-faq-licensing-royalties-ownership-eula-and-tos/td-p/13234775 、VRM の利用条件の項目 https://vrm.dev/licenses/1.0/ 、キャラ素材スクリプト利用規約 http://www.nicotalk.com/kiyaku.html 、ゆっくり MovieMaker4 の「動く立ち絵」 https://manjubox.net/ymm4/faq/立ち絵機能/動く立ち絵の作り方/
+出典：VRM の利用条件の項目 https://vrm.dev/licenses/1.0/ 、キャラ素材スクリプト利用規約 http://www.nicotalk.com/kiyaku.html 、ゆっくり MovieMaker4 の「動く立ち絵」 https://manjubox.net/ymm4/faq/立ち絵機能/動く立ち絵の作り方/

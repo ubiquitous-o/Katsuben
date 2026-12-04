@@ -410,31 +410,10 @@ struct InspectorView: View {
         }
     }
 
-    /// 3D モデルの体に付けるアニメーション（アプリに入っているものと、この Mac に読み込んだもの）
+    /// 3D モデルの体に付けるアニメーション（アプリに入っているもの）
     @ViewBuilder
     private var avatarMotionRows: some View {
-        let clips = model.avatarMotions
-        LabeledContent(L("体のアニメーション", "Body Animations")) {
-            HStack(spacing: 8) {
-                if model.isLoadingAvatarMotions { ProgressView().controlSize(.small) }
-                Menu(clips.isEmpty ? L("標準", "Built-in") : L("標準 ＋ \(clips.count) 本", "Built-in + \(clips.count)")) {
-                    Button(L("ファイルを選択…", "Choose Files…")) { model.importAvatarMotions() }
-                    Button(L("Finder に表示", "Show in Finder")) { model.revealAvatarMotions() }
-                    if !clips.isEmpty {
-                        Section(L("読み込み済み（使用する場面）", "Imported (Used For)")) {
-                            ForEach(clips) { clip in
-                                Text("\(clip.name)（\(clip.category.label)）")
-                            }
-                        }
-                    }
-                }
-                .controlSize(.small)
-                .fixedSize()
-            }
-        }
-        Text(clips.isEmpty
-            ? L("アプリに入っているアニメーションを使用します。話していないあいだは待機の動き、話しているあいだは会話の動きを割り当てます。字幕の言葉に合う場面（あいさつ、同意、驚きなど）では、その動きを使用します。Mixamo の骨格を使用した FBX ファイル（バイナリ形式）を読み込むと、同じ場面では読み込んだアニメーションを使用します。", "The built-in animations are used. The idle motion is used while not speaking and talking motions while speaking. When the words in a caption match a situation (such as a greeting, agreement or surprise), its motion is used. If you import binary FBX files that use the Mixamo skeleton, the imported animations are used for the same situations.")
-            : L("読み込んだアニメーションがある場面では、読み込んだものを使用します。そのほかの場面では、アプリに入っているアニメーションを使用します。使用する場面は、ファイル名から判定します（例：Idle は待機、Waving はあいさつ、Agreeing は同意）。ファイルはこの Mac の中にだけ保存し、プロジェクトには含めません。アニメーションの利用条件は、配布元の規約に従ってください。", "Imported animations are used for the situations they cover, and the built-in animations for the rest. What each file is used for is judged from its file name (for example, Idle for idling, Waving for greetings and Agreeing for agreement). The files are stored only on this Mac and are not included in the project. Follow the terms of the source of each animation."))
+        Text(L("体のアニメーション：話していないあいだは待機の動き、話しているあいだは会話の動き（うなずく・示す・会話）を順不同で割り当てます。動画の最後には、手を振る動きかおじぎを割り当てます。示す動きでは、画面の内側の手を上げます。", "Body animations: the idle motion is used while not speaking, and the talking motions (nod, present and talk) are assigned in random order while speaking. A wave or a bow is assigned at the end of the video. The presenting motion raises the hand on the inner side of the screen."))
             .font(.caption)
             .foregroundStyle(.secondary)
     }
@@ -447,7 +426,7 @@ struct InspectorView: View {
         case .auto:
             Text(layered
                 ? L("声の大きさと抑揚、字幕の言葉（喜び・怒り・悲しみ・驚き・問いかけ）に合わせて、全体が動きます。", "The whole figure moves with the loudness and intonation of the voice and with the words in the captions (joy, anger, sorrow, surprise, questions).")
-                : L("口と表情は、声の大きさと抑揚、字幕の言葉（喜び・怒り・悲しみ・驚き・問いかけ）に合わせて動きます。体は、話していないあいだは待機の動き、話しているあいだは会話の動きになります。", "The mouth and expression move with the loudness and intonation of the voice and with the words in the captions (joy, anger, sorrow, surprise, questions). The body uses the idle motion while not speaking and talking motions while speaking."))
+                : L("口と表情は、声の大きさと抑揚、字幕の言葉（喜び・怒り・悲しみ・驚き・問いかけ）に合わせて動きます。体は、体のアニメーションで動きます。", "The mouth and expression move with the loudness and intonation of the voice and with the words in the captions (joy, anger, sorrow, surprise, questions). The body moves with the body animations."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
         case .camera:

@@ -98,13 +98,12 @@ Katsuben does not bundle VOICEVOX. When you install and launch [VOICEVOX](https:
 
 ## Avatar assets and terms of use
 
-Katsuben bundles one sample 3D model and body animations made for Katsuben (idle, talking, greetings, and so on). No other assets (2D characters, 3D models, or body animations from other sources) are bundled. It loads assets that you provide. **Review the terms of the assets you used before publishing a video.**
+Katsuben bundles one sample 3D model and body animations made for Katsuben (idle, talking, and greetings). No other assets (2D characters or 3D models) are bundled. It loads assets that you provide. **Review the terms of the assets you used before publishing a video.**
 
 | Type | What can be loaded | Where it is stored |
 |---|---|---|
 | 2D Character | Character material folders (キャラ素材, "kyara-sozai") in the layout distributed at [nicotalk](http://www.nicotalk.com/) (as of its script Ver4), and folders in YukkuriMovieMaker4's animated character layout (動く立ち絵) | On this Mac only (`~/Library/Application Support/Katsuben/characters`). Not included in the project |
 | 3D Model (VRM) | Files in VRM format (VRM 0.x / 1.0), or the bundled sample. Formats other than VRM are not supported | Inside the project (`.katsuben`); the sample uses the file inside the app. Imported files are also stored on this Mac (`~/Library/Application Support/Katsuben/avatar-models`) and can be chosen from the menu afterwards |
-| Body animations (for 3D models) | The bundled animations. To add more: binary FBX files that use the Mixamo skeleton (mixamorig), such as animations downloaded from [Mixamo](https://www.mixamo.com/) | On this Mac only (`~/Library/Application Support/Katsuben/animations`). Not included in the project |
 
 ### Bundled sample 3D model
 
@@ -118,30 +117,23 @@ The Model menu in the Camera tab offers Choose File… and Use a Sample. The sam
 
 | Animation | What it does |
 |---|---|
-| Automatic | The face (mouth, blinking, expression) moves with the loudness and intonation (pitch) of the voice and with the words in the captions. Joy, anger, sorrow, surprise, and questions are judged simply from words and marks (such as "!" and "?") in the captions; the meaning of sentences is not analyzed. The body of a 3D model uses the idle animation while not speaking and talking animations while speaking. For 2D characters, a simple motion that follows the voice is used |
+| Automatic | The face (mouth, blinking, expression) moves with the loudness and intonation (pitch) of the voice and with the words in the captions. Joy, anger, sorrow, surprise, and questions are judged simply from words and marks (such as "!" and "?") in the captions; the meaning of sentences is not analyzed. The body of a 3D model moves with the body animations included in the app (idle while not speaking, talking while speaking, and a greeting at the end of the video). For 2D characters, a simple motion that follows the voice is used |
 | From Camera | Copies the mouth opening, blinking, expression (smile, raised brows), head direction, shoulder lean, and arm movement of the person in the camera video. The analysis runs entirely on the Mac (using the Vision framework in macOS). Parts that are not visible, and times when no person is visible, use automatic motion. The result is stored inside the project. Body Sensitivity sets how strongly the body movement is copied |
 
 #### Body animations (3D model, Automatic)
 
-- Katsuben includes body animations (idle, three talking motions, wave, bow, nod, think, joy, surprise, two presenting motions, refusal, and sorrow). All of them were made for Katsuben and work without any additional assets.
-- To add animations, open the Body Animations menu in the Camera tab, choose Choose Files…, and select FBX files (or a folder that contains them). Imported animations are used for the situations they cover, and the bundled animations for the rest. Binary FBX files that use the Mixamo skeleton (mixamorig) are supported. Only the bone motion is read; the mesh and images inside the FBX are not used.
-- What each animation is used for is judged from its file name. A file with none of the words below is used as a talking gesture.
+- Body animations use the six included in Katsuben. All of them were made for Katsuben. There is no feature for importing animation files.
 
-| Words in the file name (examples) | Used for |
+| Animation | When it is used |
 |---|---|
-| Talking and others (anything not listed below) | Talking (used in turn while speaking) |
-| Idle, Breathing | Idle (repeated while not speaking) |
-| Waving, Greeting, Hello, Bow | Greetings ("hello", "welcome", "thanks for watching", and so on) |
-| Agreeing, Nod, Yes | Agreement (a caption that starts with "yes", "right", and so on) |
-| Thoughtful, Thinking, Shrug | Thinking and questions ("?") |
-| Happy, Cheering, Clapping | Joy |
-| Crazy, Surprised, Shocked | Surprise |
-| Dismissing, Angry, Shaking, No | Refusal and anger |
-| Sad, Crying, Defeated | Sorrow |
-| Forward, Pointing, Presenting | Explaining and emphasis ("this is", "first", "important", and so on) |
+| Idle | Repeated while not speaking |
+| Nod, Present, Talking | Used in random order while speaking (the same one is not used twice in a row) |
+| Wave, Bow | One of them is used at the end of the video |
 
-- While not speaking, the idle animation repeats. Speech starts from and returns to the idle pose smoothly. The same audio, captions, and files always produce the same assignment.
-- Imported files are stored only on this Mac and are not included in the project. To open the project on another Mac, import the files on that Mac as well. To delete files, use Show in Finder in the menu and delete them in Finder.
+- Speech starts from and returns to the idle pose smoothly. The same audio and edits always produce the same assignment.
+- The closing greeting starts so that it finishes shortly before the video ends. If you change where the video ends by trimming or cutting, the greeting moves with it.
+- Present raises the hand on the inner side of the screen: the hand on the viewer's left when the avatar is on the right side of the screen, and the hand on the viewer's right otherwise.
+- Motions that spread or raise the arms are drawn beyond the avatar's area (the area set by its position and size).
 
 - A 3D model gets mouth, expression, head, arm, and leg motion. The Framing slider sets how close the view is, from the full body to the face. Dragging the model in the preview turns it left/right and up/down (Reset returns it to the front).
 - For a 2D character you can choose the combination of parts (body, face, hair, brows, eyes, mouth, back, other), a body to use while speaking, and eyes, brows, and a mouth to swap in for each emotion. The mouth and blinking move for parts that have open/closed frames (marked "animated" in the lists).
@@ -154,7 +146,7 @@ The Model menu in the Camera tab offers Choose File… and Use a Sample. The sam
 - Materials distributed at nicotalk set conditions such as no commercial use (with exceptions such as ad revenue for individuals who do not belong to a company), a request to register the parent work, and compliance with the guidelines of the character's original work (for example, Touhou Project). Conditions differ by material and may change. Check the distribution page and the documents supplied with the material (they can be opened from the editor and the export sheet).
 - Katsuben does not use the nicotalk script (キャラ素材スクリプト). It reads the folder layout (the naming rules for part folders and files) and renders the figure with its own code. Layouts introduced in script Ver5 and later (such as 服上 and 服下) and vowel-specific mouth shapes are not supported.
 - A 3D model in VRM format can carry terms of use written by its author. Katsuben shows the terms stated in the loaded model (author, who may use it as an avatar, commercial use, credit, and so on) in the Camera tab of the editor and in the export sheet. For a model that requires credit, Show Credit in Video adds the credit to the video (while it is off, include the credit elsewhere, such as the video description). Some terms appear only on the distribution page, so check the distributor's description as well.
-- **The bundled body animations were made for Katsuben. Animation files from other sources are not bundled.** Mixamo (Adobe) animations may be used in works such as videos, but redistributing the animation files themselves as assets is not permitted (see [the guidance on Adobe Community](https://community.adobe.com/t5/mixamo-discussions/mixamo-faq-licensing-royalties-ownership-eula-and-tos/td-p/13234775); check the distributor's terms for the current conditions). Katsuben therefore stores imported files only on this Mac and does not include them in the project. For animations from other sources, follow the terms of that source.
+- **The bundled body animations were made for Katsuben.** They contain no data from other distributions.
 - A 3D model you choose is copied into the project (`.katsuben`) and into the model library on this Mac (`~/Library/Application Support/Katsuben/avatar-models`). If you move or delete the original file, the project still opens, and the model can be chosen from Use an Imported Model in the Model menu. Imported 2D characters can be chosen from their menu in the same way. Do not share a project that contains an asset whose redistribution is not allowed.
 
 ### Where to find 3D models
@@ -246,7 +238,7 @@ docs/
 ```
 
 - **Icon**: Xcode can use `Design/Katsuben.icon` directly only from Xcode 26. For now, a PNG with the layers flattened is placed in `App/Assets.xcassets/AppIcon.appiconset`. Regenerate the PNGs when the source changes.
-- **Project format**: a `.katsuben` project is a folder containing `project.json`, `screen.mov`, `mic.m4a`, `camera.mov`, `events.json`, `voice/`, and `avatar/`. `avatar/` holds the avatar's 3D model and the camera motion analysis (2D character materials and body animations are not included).
+- **Project format**: a `.katsuben` project is a folder containing `project.json`, `screen.mov`, `mic.m4a`, `camera.mov`, `events.json`, `voice/`, and `avatar/`. `avatar/` holds the avatar's 3D model and the camera motion analysis (2D character materials are not included).
 - **Projects from other people**: files outside the project folder are never read. Media whose file name contains `../` or links outside the folder is ignored.
 - **Interface strings**: written in code as Japanese and English pairs, `L("日本語", "English")`.
 

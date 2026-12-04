@@ -1,10 +1,10 @@
 import Foundation
 import simd
 
-/// 体のアニメーションの予定表。話しているあいだに、会話のアニメーションを順に付ける。
-/// 字幕の言葉に合うもの（あいさつ、うなずき、驚きなど）があれば、その言葉の所で使う。
+/// 体のアニメーションの予定表。話しているあいだに、会話のアニメーションを順不同で付ける。
+/// 動画の最後には、あいさつのアニメーション（手を振る、おじぎ）のどれか 1 本を付ける。
 /// 話していないあいだは、待機のアニメーションを繰り返す（待機のアニメーションが無ければ、何も付けない）。
-/// 同じ声・字幕・アニメーションからは、いつも同じ予定表ができる（編集画面と書き出しで同じ絵にするため）
+/// 同じ声・アニメーションからは、いつも同じ予定表ができる（編集画面と書き出しで同じ絵にするため）
 public struct AvatarMotionPlan: Sendable {
     struct Item: Equatable, Sendable {
         /// clips の中の位置
@@ -29,8 +29,11 @@ public struct AvatarMotionPlan: Sendable {
     static let enter = 0.4
     static let leave = 0.7
 
-    /// track は声の予定表、captions は字幕（元の録画の時刻）、duration は録画の長さ
-    public init?(clips: [AvatarMotionClip], track: AvatarTrack, captions: [CaptionSegment], duration: Double) {
+    /// 動画の終わりから、最後のあいさつが終わるまでの間
+    static let tail = 0.2
+
+    /// track は声の予定表、duration は録画の長さ、end は動画が終わる時刻（元の録画の時刻。nil なら録画の終わり）
+    public init?(clips: [AvatarMotionClip], track: AvatarTrack, duration: Double, end: Double? = nil) {
         let clips = clips.filter { $0.frames >= 2 && $0.duration >= 0.5 }
         guard !clips.isEmpty, duration.isFinite, duration > 0 else { return nil }
         self.clips = clips
@@ -57,91 +60,56 @@ public struct AvatarMotionPlan: Sendable {
         }
         spans = spans.filter { $0.end - $0.start >= 0.35 }.map { (max($0.start - 0.2, 0), $0.end) }
 
-        // 場面ごとのアニメーション。待機のものは、話しているあいだには使わない
-        var pools: [AvatarMotionClip.Category: [Int]] = [:]
-        for (index, clip) in clips.enumerated() where clip.category != .idle { pools[clip.category, default: []].append(index) }
-        let talkPool = pools[.talk] ?? clips.indices.filter { clips[$0].category != .idle }
-        // 話していない（または会話のアニメーションが無い）なら、待機だけ
-        guard !spans.isEmpty, !talkPool.isEmpty else {
-            if idle == nil { return nil }
-            return
-        }
-
-        // 字幕ごとの場面。話しているあいだの身ぶりで足りるものは nil
-        let cues: [(start: Double, end: Double, category: AvatarMotionClip.Category)] = captions
-            .filter { $0.end > $0.start }
-            .sorted { $0.start < $1.start }
-            .compactMap { caption in
-                guard let category = Self.category(text: caption.text), pools[category] != nil else { return nil }
-                return (caption.start, caption.end, category)
-            }
-        var usedCue = [Bool](repeating: false, count: cues.count)
-        var lastCueTime = -Double.infinity
-        var lastCategoryTime: [AvatarMotionClip.Category: Double] = [:]
+        // 話しているあいだに使うものと、最後のあいさつに使うもの
+        let talkPool = clips.indices.filter { clips[$0].category == .talk }
+        let closers = clips.indices.filter { clips[$0].category == .greeting }
 
         var random = SplitMix(seed: 0x4B41_5453_5542_4D4F)
-        var lastUsed = [Int](repeating: -1, count: clips.count)
-        var turn = 0
-        var previous: Int?
+        var recent: [Int] = []
+        /// 順不同で選ぶ。直前の 2 本（候補が少なければ 1 本）は、続けて選ばない
         func pick(_ pool: [Int]) -> Int {
-            var candidates = pool.count > 1 ? pool.filter { $0 != previous } : pool
-            // しばらく使っていないものから選ぶ
-            let oldest = candidates.map { lastUsed[$0] }.min() ?? -1
-            candidates = candidates.filter { lastUsed[$0] == oldest }
+            let avoided = recent.suffix(min(2, max(pool.count - 2, pool.count > 1 ? 1 : 0)))
+            let candidates = pool.filter { !avoided.contains($0) }
             let chosen = candidates[Int(random.unit() * Double(candidates.count)) % candidates.count]
-            turn += 1
-            lastUsed[chosen] = turn
-            previous = chosen
+            recent.append(chosen)
+            if recent.count > 2 { recent.removeFirst() }
             return chosen
-        }
-        /// time で使える、言葉に合った場面。from...to に始まる字幕から探す
-        func cue(from: Double, to: Double, before limit: Double) -> Int? {
-            for (index, cue) in cues.enumerated() where !usedCue[index] {
-                if cue.start > to { break }
-                guard cue.start >= from, cue.start < limit else { continue }
-                // 同じ場面の動きを続けて使わない。言葉に合わせた動きどうしも、少し間をあける
-                guard cue.start - lastCueTime >= 2.5, cue.start - (lastCategoryTime[cue.category] ?? -.infinity) >= 10 else { continue }
-                return index
-            }
-            return nil
         }
 
         var items: [Item] = []
-        for (number, span) in spans.enumerated() {
-            let nextStart = number + 1 < spans.count ? spans[number + 1].start : Double.infinity
-            var time = span.start
-            var first = true
-            var end = span.end
-            let begin = items.count
-            while first || time < span.end - 0.3 {
-                var chosen: Int
-                var isCue = false
-                // いま出ている（すぐ出る）字幕の言葉に合う動きがあれば、それを使う
-                if let index = cue(from: time - 1.2, to: time + 0.4, before: span.end) {
-                    usedCue[index] = true
-                    lastCueTime = time
-                    lastCategoryTime[cues[index].category] = time
-                    chosen = pick(pools[cues[index].category] ?? talkPool)
-                    isCue = true
-                } else {
-                    chosen = pick(talkPool)
+        if !talkPool.isEmpty {
+            for span in spans {
+                var time = span.start
+                var first = true
+                while first || time < span.end - 0.3 {
+                    let chosen = pick(talkPool)
+                    items.append(Item(clip: chosen, start: time, spanStart: span.start, spanEnd: span.end, first: first))
+                    time += max(clips[chosen].duration - Self.fade, 0.5)
+                    first = false
+                    if items.count > 20_000 { break }
                 }
-                let length = clips[chosen].duration
-                var next = time + max(length - Self.fade, 0.5)
-                if isCue {
-                    // 言葉に合わせた動きは、話し終わっても最後までやる（次に話し始めるまで）
-                    end = max(end, min(time + length - Self.leave, nextStart - 0.3))
-                } else if let index = cue(from: time + 1.0, to: next - 0.3, before: span.end - 0.4) {
-                    // 途中で、言葉に合う動きの字幕が始まる。そこで切り替える
-                    next = max(cues[index].start - 0.1, time + 0.5)
-                }
-                items.append(Item(clip: chosen, start: time, spanStart: span.start, spanEnd: span.end, first: first))
-                time = next
-                first = false
-                if items.count > 20_000 { break }
             }
-            for i in begin..<items.count { items[i].spanEnd = end }
         }
+
+        // 動画の最後に、あいさつを 1 本。動画の終わりの少し前に終わるように始める
+        let finish = min(max(end ?? duration, 0), duration)
+        if !closers.isEmpty {
+            let chosen = closers[Int(random.unit() * Double(closers.count)) % closers.count]
+            let length = clips[chosen].duration
+            let start = finish - length - Self.tail
+            if start >= 0 {
+                items.removeAll { $0.start >= start }
+                var item = Item(clip: chosen, start: start, spanStart: start, spanEnd: start + length - Self.leave, first: true)
+                if let last = items.last, start < last.spanEnd + Self.leave {
+                    // 話している途中か、話し終わってすぐ。会話のアニメーションから、そのままつなぐ
+                    item.first = false
+                    item.spanStart = last.spanStart
+                    for i in items.indices where items[i].spanStart == last.spanStart { items[i].spanEnd = item.spanEnd }
+                }
+                items.append(item)
+            }
+        }
+        if items.isEmpty, idle == nil { return nil }
         self.items = items
     }
 
@@ -171,7 +139,7 @@ public struct AvatarMotionPlan: Sendable {
         return clip.pose(at: local)
     }
 
-    /// time に付けている、話しているあいだのアニメーションと、その強さ
+    /// time に付けている、会話か最後のあいさつのアニメーションと、その強さ
     private func talking(at time: Double) -> (index: Int, weight: Double)? {
         guard time.isFinite, let index = index(at: time) else { return nil }
         let item = items[index]
@@ -179,7 +147,7 @@ public struct AvatarMotionPlan: Sendable {
         return weight > 0.0005 ? (index, weight) : nil
     }
 
-    /// time の姿勢。話しているあいだは会話のアニメーション、そのほかは待機。どちらも無い時刻は nil
+    /// time の姿勢。話しているあいだは会話のアニメーション、動画の最後はあいさつ、そのほかは待機。どれも無い時刻は nil
     public func pose(at time: Double) -> AvatarMotionPose? {
         let base = idlePose(at: time)
         guard let (index, weight) = talking(at: time) else { return base }
@@ -199,7 +167,7 @@ public struct AvatarMotionPlan: Sendable {
         return pose
     }
 
-    /// time に付けている、話しているあいだのアニメーションの名前。待機のあいだは nil
+    /// time に付けている、会話か最後のあいさつのアニメーションの名前。待機のあいだは nil
     public func clipName(at time: Double) -> String? {
         guard let (index, _) = talking(at: time) else { return nil }
         return clips[items[index].clip].name
@@ -207,38 +175,4 @@ public struct AvatarMotionPlan: Sendable {
 
     /// 付けたアニメーションの名前と、始める時刻
     public var schedule: [(name: String, start: Double)] { items.map { (clips[$0.clip].name, $0.start) } }
-
-    // MARK: 言葉から場面を決める
-
-    private static let greetings = [
-        "こんにちは", "こんばんは", "おはよう", "はじめまして", "初めまして", "よろしく", "さようなら", "バイバイ", "ばいばい", "またね", "また次回", "ご視聴",
-        "hello", "hi there", "hi everyone", "welcome", "goodbye", "bye", "see you", "thanks for watching", "good morning", "good evening",
-    ]
-    private static let agreements = ["はい", "そうです", "そうそう", "なるほど", "その通り", "そのとおり", "たしかに", "確かに", "うん", "ええ、", "yes", "right", "exactly", "sure", "of course", "indeed"]
-    private static let refusals = ["いいえ", "違います", "違う", "ちがいます", "ちがう", "ダメ", "だめ", "やめましょう", "無理", "いりません", "不要", "ではありません", "no,", "no.", "don't", "do not", "never", "wrong"]
-    private static let pointers = [
-        "こちら", "これが", "これは", "これを", "ここ", "ご覧", "見てください", "見てみ", "まず", "次に", "つぎに", "最後に", "ポイント", "重要", "大事", "注目", "例えば", "たとえば", "つまり",
-        "this is", "here", "look", "first", "next", "finally", "important", "for example", "let's", "notice",
-    ]
-
-    /// 字幕の言葉に合う場面。話しているあいだの身ぶりで足りるなら nil
-    static func category(text: String) -> AvatarMotionClip.Category? {
-        let text = text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return nil }
-        func has(_ words: [String]) -> Bool { words.contains { text.contains($0) } }
-        if has(greetings) { return .greeting }
-        let mood = AvatarMood.estimate(text: text)
-        switch mood.dominant {
-        case .surprise: return .surprise
-        case .anger: return .dismiss
-        case .sorrow: return .sad
-        case .joy where mood.joy >= 0.7: return .happy
-        default: break
-        }
-        if agreements.contains(where: { text.hasPrefix($0) }) { return .agree }
-        if has(refusals) { return .dismiss }
-        if mood.question >= 0.7 { return .think }
-        if has(pointers) { return .present }
-        return nil
-    }
 }

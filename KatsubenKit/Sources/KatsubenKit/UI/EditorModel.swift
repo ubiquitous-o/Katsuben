@@ -55,10 +55,6 @@ public final class EditorModel: ObservableObject {
     @Published private(set) var avatarCharacter: AvatarCharacter?
     /// アバターに写すために、カメラ映像の人の動きを調べている最中の進み具合（0...1）。調べていなければ nil
     @Published private(set) var avatarBodyProgress: Double?
-    /// この Mac に読み込んである、体のアニメーション
-    @Published private(set) var avatarMotions: [AvatarMotionClip] = []
-    /// 体のアニメーションを読み込んでいるあいだ true
-    @Published private(set) var isLoadingAvatarMotions = false
     /// 取り消し・やり直しのために取っておく、変更前の内容
     @Published private var undoStack: [ProjectManifest] = []
     @Published private var redoStack: [ProjectManifest] = []
@@ -89,9 +85,6 @@ public final class EditorModel: ObservableObject {
     private var avatarBodyTask: Task<Void, Never>?
     /// avatarCharacter が、どの素材を調べたものか
     private var avatarCharacterKey: String?
-    /// 体のアニメーションを、この編集のあいだに読んだか
-    private var avatarMotionsLoaded = false
-    private var avatarMotionTask: Task<Void, Never>?
     /// 動画で鳴る声の大きさ。アバターの口を動かすのに使う
     private var voiceLevels: VoiceLevels?
     /// voiceLevels が、どの声を調べたものか
@@ -152,7 +145,6 @@ public final class EditorModel: ObservableObject {
         if loadAvatarCharacter() { box.state = makeState() }
         loadAvatarModel()
         loadAvatarBody()
-        loadAvatarMotions()
         seek(to: 0)
     }
 
@@ -162,7 +154,6 @@ public final class EditorModel: ObservableObject {
         personTask?.cancel()
         avatarModelTask?.cancel()
         avatarBodyTask?.cancel()
-        avatarMotionTask?.cancel()
         voiceTask?.cancel()
         rebuildTask?.cancel()
         saveNow()
@@ -194,7 +185,6 @@ public final class EditorModel: ObservableObject {
         measureVoice()
         loadAvatarModel()
         loadAvatarBody()
-        loadAvatarMotions()
         let editsChanged = old.edits != manifest.edits
         if editsChanged, currentTime > duration { currentTime = duration }
         if editsChanged || needsRebuild(old, manifest) {
@@ -255,7 +245,7 @@ public final class EditorModel: ObservableObject {
 
     /// いまの内容で、1 フレームを描くのに必要な情報をまとめる
     private func makeState() -> RenderState {
-        RenderState(manifest: manifest, events: events, directory: url, voice: voiceLevels, model: avatarModel, character: avatarCharacter, body: avatarBody, motions: AvatarMotionLibrary.merged(imported: avatarMotions))
+        RenderState(manifest: manifest, events: events, directory: url, voice: voiceLevels, model: avatarModel, character: avatarCharacter, body: avatarBody, motions: AvatarMotionLibrary.clips(flipped: manifest.avatar.pointsWithRightHand))
     }
 
     /// 止まっているときに、今のフレームを描き直させる
@@ -697,55 +687,19 @@ public final class EditorModel: ObservableObject {
 
     // MARK: 体のアニメーション
 
-    /// 3D モデルを自動で動かす設定のときに、この Mac のアニメーション置き場から、体のアニメーションを読む。
-    /// 1 回読んだら、読み込み直すまで読まない
-    private func loadAvatarMotions(again: Bool = false) {
-        let wanted = manifest.avatar.enabled && manifest.avatar.kind == .vrm && manifest.avatar.motionMode == .auto
-        guard wanted, again || !avatarMotionsLoaded else { return }
-        avatarMotionsLoaded = true
-        avatarMotionTask?.cancel()
-        isLoadingAvatarMotions = true
-        avatarMotionTask = Task { [weak self] in
-            let clips = await Task.detached(priority: .userInitiated) { AvatarMotionLibrary.clips() }.value
-            guard let self, !Task.isCancelled else { return }
-            self.avatarMotionTask = nil
-            self.isLoadingAvatarMotions = false
-            guard clips != self.avatarMotions else { return }
-            self.avatarMotions = clips
-            self.box.state = self.makeState()
-            self.refreshFrame()
+    /// 確認の画面に出す、体のアニメーションの一覧。
+    /// 確認の画面の絵は、左右反転しない。アバターが画面の右側にいれば、向かって左の手で示す
+    var avatarMotionEntries: [AvatarMotionEntry] {
+        AvatarMotionLibrary.clips(flipped: manifest.avatar.anchor.isRight).map {
+            AvatarMotionEntry(id: $0.name, clip: $0, title: AvatarMotionLibrary.builtinTitle($0.name))
         }
     }
 
-    /// 体のアニメーションのファイル（FBX）を選んで、この Mac のアニメーション置き場に読み込む。
-    /// ファイルは、プロジェクトには入れない
-    func importAvatarMotions() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = true
-        panel.allowsMultipleSelection = true
-        if let type = UTType(filenameExtension: "fbx") { panel.allowedContentTypes = [type, .folder] }
-        panel.message = L("体のアニメーションのファイル（FBX 形式）か、ファイルの入ったフォルダを選択してください。", "Choose body animation files (FBX format) or a folder that contains them.")
-        guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
-        let sources = panel.urls
-        isLoadingAvatarMotions = true
-        Task { [weak self] in
-            let result = await Task.detached(priority: .userInitiated) { Result { try AvatarMotionLibrary.importFiles(sources) } }.value
-            guard let self else { return }
-            self.isLoadingAvatarMotions = false
-            if case .failure(let error) = result {
-                self.notice = L("体のアニメーションを読み込めませんでした。", "Could not import the body animations.") + "\n" + error.localizedDescription
-            }
-            self.loadAvatarMotions(again: true)
-        }
-    }
+    /// 確認の画面で、アニメーションを付けて描く 3D モデル。読み込んでいなければ nil
+    var avatarModelSource: (any AvatarModelSource)? { avatarModel }
 
-    /// アニメーション置き場を Finder で開く。ファイルの削除は、利用者が Finder で行う
-    func revealAvatarMotions() {
-        let folder = AvatarMotionLibrary.directory
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        NSWorkspace.shared.open(folder)
-    }
+    /// いまの時刻のプレビューを描き直す。確認の画面でモデルの姿勢を変えたあとに使う
+    func redrawFrame() { refreshFrame() }
 
     // MARK: キャラ素材
 

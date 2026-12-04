@@ -488,6 +488,27 @@ final class FrameRenderer {
         return (max(Int((h * AvatarSettings.aspect(zoom: settings.zoom)).rounded()), 1), Int(h))
     }
 
+    /// 3D モデルの絵の、表示範囲の外に足す余白（ピクセル）。腕を広げたり上げたりしても切れないようにする。
+    /// 人の体のおおよその寸法（両腕を広げた幅は身長くらい、上げた手は身長の 1.2 倍くらい）から決める。
+    /// 顔に寄った範囲では余白が大きくなりすぎるので、表示範囲の大きさに応じて頭打ちにする
+    static func avatarModelPadding(zoom: Double, width: Int, height: Int) -> (side: Int, top: Int) {
+        guard width > 0, height > 0 else { return (0, 0) }
+        let z = min(max(zoom, 0), 1)
+        // 身長を 1 とした、映す範囲の下の端。3D の側の区切り（足もと・腰・胸・あごの下）と同じ
+        let stops: [(Double, Double)] = [(0, -0.02), (0.5, 0.48), (0.75, 0.694), (1, 0.842)]
+        var bottom = stops[stops.count - 1].1
+        for (a, b) in zip(stops, stops.dropFirst()) where z <= b.0 {
+            bottom = a.1 + (b.1 - a.1) * (z - a.0) / (b.0 - a.0)
+            break
+        }
+        let upper = 1 + (1 - bottom) * 0.06
+        // 身長のピクセル数
+        let body = Double(height) / (upper - bottom)
+        let side = min(max(0.52 * body - Double(width) / 2, 0), Double(height) * 1.2)
+        let top = min(max((1.24 - upper) * body, 0), Double(height) * 0.8)
+        return (Int(side.rounded()), Int(top.rounded()))
+    }
+
     /// time の、カメラ映像から読み取った姿勢。口の開きには、口の感度を掛ける（感度 50% で、そのまま）。
     /// カメラ映像から動かさない（またはまだ調べ終えていない）なら nil
     static func avatarBodyPose(time: Double, state: RenderState) -> AvatarBodyPose? {
@@ -507,8 +528,9 @@ final class FrameRenderer {
         // 速度を変えたクリップは音を消している。口も動かさない
         let voiced = state.timeMap.rate(source: time) == 1
         let track = state.avatar
+        let padding = avatarModelPadding(zoom: settings.zoom, width: size.width, height: size.height)
         return AvatarModelRequest(
-            time: time, width: size.width, height: size.height, zoom: settings.zoom,
+            time: time, width: size.width, height: size.height, side: padding.side, top: padding.top, zoom: settings.zoom,
             mouth: voiced ? track.mouthOpenness(at: time) : 0,
             blink: track.blinkAmount(at: time),
             hop: voiced ? track.hop(at: time) : 0,
@@ -523,28 +545,31 @@ final class FrameRenderer {
         )
     }
 
-    /// 3D モデルの絵を、決まった大きさにして置く。体の途中で切れる範囲では、下の端をぼかして消す
-    private func placedModel(_ source: CIImage, settings: AvatarSettings, height h: CGFloat) -> CIImage? {
+    /// 3D モデルの絵を、決まった大きさにして置く。体の途中で切れる範囲では、下の端をぼかして消す。
+    /// 絵には、表示範囲の外の余白（左右に side ずつ、上に top）が付いている。返す絵の原点は、余白を含めた左下
+    private func placedModel(_ source: CIImage, settings: AvatarSettings, height h: CGFloat) -> (image: CIImage, side: CGFloat)? {
         let e = source.extent
         guard e.width > 0, e.height > 0, !e.isInfinite else { return nil }
         let w = (h * AvatarSettings.aspect(zoom: settings.zoom)).rounded()
-        let rect = CGRect(x: 0, y: 0, width: w, height: h)
+        let padding = Self.avatarModelPadding(zoom: settings.zoom, width: Int(w), height: Int(h))
+        let side = CGFloat(padding.side)
+        let rect = CGRect(x: 0, y: 0, width: w + side * 2, height: h + CGFloat(padding.top))
         var placed = fit(source, source: e, into: rect).cropped(to: rect)
         if settings.mirrored { placed = mirrored(placed) }
         // 全身に近いほど、ぼかす幅を小さくする（足もとは消さない）
         let fade = h * 0.1 * min(max(settings.zoom / 0.25, 0), 1)
-        guard fade >= 1 else { return placed }
+        guard fade >= 1 else { return (placed, side) }
         let mask = CIFilter(name: "CILinearGradient", parameters: [
             "inputPoint0": CIVector(x: 0, y: 0),
             "inputColor0": CIColor(red: 0, green: 0, blue: 0, alpha: 0),
             "inputPoint1": CIVector(x: 0, y: fade),
             "inputColor1": CIColor(red: 1, green: 1, blue: 1, alpha: 1),
         ])?.outputImage?.cropped(to: rect)
-        guard let mask else { return placed }
-        return placed.applyingFilter("CIBlendWithAlphaMask", parameters: [
+        guard let mask else { return (placed, side) }
+        return (placed.applyingFilter("CIBlendWithAlphaMask", parameters: [
             kCIInputBackgroundImageKey: CIImage.empty(),
             kCIInputMaskImageKey: mask,
-        ]).cropped(to: rect)
+        ]).cropped(to: rect), side)
     }
 
     /// 声に合わせて口が動くキャラクター。カメラ映像の代わりに出す
@@ -555,9 +580,11 @@ final class FrameRenderer {
         guard h.isFinite, h >= 16, h <= 8192 else { return base }
 
         // 3D モデルは、動きも 3D の側で付けてある。置くだけ
-        if settings.kind == .vrm, let model, let image = placedModel(model, settings: settings, height: h) {
-            let origin = Self.avatarOrigin(settings: settings, size: image.extent.size, unit: unit, canvas: layout.canvas)
-            return image.transformed(by: CGAffineTransform(translationX: origin.x, y: origin.y)).composited(over: base)
+        if settings.kind == .vrm, let model, let placed = placedModel(model, settings: settings, height: h) {
+            // 置く場所は、表示範囲で決める。余白のぶんは、その外へはみ出す
+            let area = CGSize(width: placed.image.extent.width - placed.side * 2, height: h)
+            let origin = Self.avatarOrigin(settings: settings, size: area, unit: unit, canvas: layout.canvas)
+            return placed.image.transformed(by: CGAffineTransform(translationX: origin.x - placed.side, y: origin.y)).composited(over: base)
         }
 
         // 速度を変えたクリップは音を消している。口も動かさない

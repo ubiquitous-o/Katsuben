@@ -73,7 +73,7 @@ Source: https://github.com/openai/whisper
 
 ## 6. Avatar assets
 
-Katsuben bundles one sample 3D model and body animations made for Katsuben. No other assets (2D characters, 3D models, or body animations from other sources) are bundled. It loads assets that you provide.
+Katsuben bundles one sample 3D model and body animations made for Katsuben. No other assets (2D characters or 3D models) are bundled. It loads assets that you provide.
 
 ### Sample 3D model (included in the app)
 
@@ -102,12 +102,10 @@ Katsuben bundles one sample 3D model and body animations made for Katsuben. No o
 - The 3D model you choose is copied into the project (`.katsuben`) and onto this Mac (`~/Library/Application Support/Katsuben/avatar-models`). Sharing the project also shares the model. Do not share a project that contains an asset whose redistribution is not allowed.
 
 ### Body animations (for 3D models)
-- The body animations included in the app (idle, talking, greetings, and so on) were made for Katsuben (they are part of Katsuben's code, under the MIT License). They contain no data from other distributions.
-- Animation files from other sources are not bundled. Binary FBX files that use the Mixamo skeleton (mixamorig) can be imported. Only the bone motion is read.
-- Mixamo (Adobe) animations may be used in works such as videos, but redistributing the animation files themselves as assets is not permitted. Check the distributor's terms for the current conditions.
-- Imported files are stored only on this Mac (`~/Library/Application Support/Katsuben/animations`) and are not included in the project (`.katsuben`). Do not pass the files themselves to others.
+- The body animations included in the app (idle, talking, and greetings) were made for Katsuben (they are part of Katsuben's code, under the MIT License). They contain no data from other distributions.
+- There is no feature for importing animation files.
 
 ### Camera video analysis
 - When From Camera is selected for Animation, the joint positions and the shape of the face (mouth, eyes, brows) of the person in the camera video are read with the Vision framework in macOS. The analysis runs on this Mac, and neither the video nor the result is sent anywhere. The result (joint directions and numbers such as mouth opening and eye closure) is stored inside the project (`avatar/camera-motion.plist`). No face image or identifying feature is stored.
 
-Sources: guidance on Mixamo terms (Adobe Community) https://community.adobe.com/t5/mixamo-discussions/mixamo-faq-licensing-royalties-ownership-eula-and-tos/td-p/13234775 ; VRM license items https://vrm.dev/licenses/1.0/ ; nicotalk script terms (キャラ素材スクリプト利用規約) http://www.nicotalk.com/kiyaku.html ; YukkuriMovieMaker4 animated characters (動く立ち絵) https://manjubox.net/ymm4/faq/立ち絵機能/動く立ち絵の作り方/
+Sources: VRM license items https://vrm.dev/licenses/1.0/ ; nicotalk script terms (キャラ素材スクリプト利用規約) http://www.nicotalk.com/kiyaku.html ; YukkuriMovieMaker4 animated characters (動く立ち絵) https://manjubox.net/ymm4/faq/立ち絵機能/動く立ち絵の作り方/

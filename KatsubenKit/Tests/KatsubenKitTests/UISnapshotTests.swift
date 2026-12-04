@@ -102,14 +102,9 @@ final class UISnapshotTests: XCTestCase {
                 ],
                 links: [URL(string: "https://vrm.dev/licenses/1.0/")!]
             )
-            // アニメーションは自動。体のアニメーションは、別の場所を置き場にして読み込む（実物のフォルダを指定したときだけ）
-            let animations = out.appendingPathComponent("ui-animations", isDirectory: true)
-            setenv("KATSUBEN_ANIMATIONS", animations.path, 1)
-            if let path = ProcessInfo.processInfo.environment["KATSUBEN_TEST_FBX"], !path.isEmpty {
-                try AvatarMotionLibrary.importFiles([URL(fileURLWithPath: path, isDirectory: true)])
-            }
+            // アニメーションは自動
             model.manifest.avatar.motionMode = .auto
-            RunLoop.main.run(until: Date().addingTimeInterval(1.5))
+            RunLoop.main.run(until: Date().addingTimeInterval(0.3))
             let automatic = InspectorView(model: model, tab: .camera).frame(width: 330)
             try snapshot(automatic.frame(height: 1300), size: CGSize(width: 330, height: 1300), to: out.appendingPathComponent("ui-avatar-vrm-auto-\(language.rawValue).png"))
             // アニメーションは、カメラ映像から（この録画にはカメラ映像のファイルが無いので、その注意も出る）
@@ -118,16 +113,28 @@ final class UISnapshotTests: XCTestCase {
             try snapshot(vrm.frame(height: 1300), size: CGSize(width: 330, height: 1300), to: out.appendingPathComponent("ui-avatar-vrm-\(language.rawValue).png"))
             let sheet = ExportSheet(model: model)
             try snapshot(sheet.frame(height: 620), size: CGSize(width: 460, height: 620), to: out.appendingPathComponent("ui-export-vrm-\(language.rawValue).png"))
+
+            // 体のアニメーションを確認する画面。アプリに入っているサンプルのモデルで映す
+            if let sample = AvatarSample.available.first {
+                model.useAvatarSample(sample)
+                let limit = Date().addingTimeInterval(20)
+                while model.avatarModelSource == nil, Date() < limit {
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+                }
+                XCTAssertNotNil(model.avatarModelSource, "サンプルのモデルを読み込める")
+                XCTAssertEqual(model.avatarMotionEntries.count, 6)
+                try snapshot(AvatarMotionBrowser(model: model), size: CGSize(width: 760, height: 600), wait: 2.5, to: out.appendingPathComponent("ui-animations-\(language.rawValue).png"))
+            }
         }
     }
 
-    private func snapshot<V: View>(_ view: V, size: CGSize, to url: URL) throws {
+    private func snapshot<V: View>(_ view: V, size: CGSize, wait: TimeInterval = 0.4, to url: URL) throws {
         let host = NSHostingView(rootView: view)
         host.frame = CGRect(origin: .zero, size: size)
         let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView = host
         host.layoutSubtreeIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        RunLoop.main.run(until: Date().addingTimeInterval(wait))
         let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
         host.cacheDisplay(in: host.bounds, to: rep)
         try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: url)

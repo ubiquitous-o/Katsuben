@@ -52,11 +52,24 @@ enum AvatarMotionAuthor {
         var name: String
         var category: AvatarMotionClip.Category
         var duration: Double
+        /// 横を示す動きか。アバターが画面のどちら側にいるかで、上げる手を入れ替える
+        var sided = false
         var left: [Arm] = []
         var right: [Arm] = []
         var head: [Turn] = []
         var torso: [Turn] = []
         var hips: [Shift] = []
+
+        /// 左右を入れ替えたもの。待機の立ち姿は、そのまま
+        var mirrored: Gesture {
+            var g = self
+            g.left = right
+            g.right = left
+            g.head = head.map { Turn(time: $0.time, pitch: $0.pitch, yaw: -$0.yaw, roll: -$0.roll) }
+            g.torso = torso.map { Turn(time: $0.time, pitch: $0.pitch, yaw: -$0.yaw, roll: -$0.roll) }
+            g.hips = hips.map { Shift(time: $0.time, x: -$0.x, y: $0.y, z: $0.z) }
+            return g
+        }
     }
 
     // MARK: キーのあいだ
@@ -296,115 +309,19 @@ enum AvatarMotionAuthor {
 
         // うなずく
         list.append(Gesture(
-            name: "Nod", category: .agree, duration: 1.9,
+            name: "Nod", category: .talk, duration: 1.9,
             head: [Turn(time: 0), Turn(time: 0.3, pitch: 13), Turn(time: 0.58, pitch: -2), Turn(time: 0.86, pitch: 11), Turn(time: 1.2), Turn(time: 1.9)],
             torso: [Turn(time: 0), Turn(time: 0.3, pitch: 3), Turn(time: 0.58), Turn(time: 0.86, pitch: 2), Turn(time: 1.2), Turn(time: 1.9)]
         ))
 
-        // 考える：片手をあごに、もう片方の手でひじを支える
-        do {
-            let chin = key(0, V(0.20, -0.90, 0.38), V(-0.42, 0.80, 0.43), flex: 25, fingers: 0.75)
-            let support = key(0, V(0.10, -0.96, 0.26), V(-0.80, -0.10, 0.59), fingers: 0.4)
-            func at(_ arm: Arm, _ time: Double) -> Arm { var a = arm; a.time = time; return a }
-            list.append(Gesture(
-                name: "Think", category: .think, duration: 3.6,
-                left: [rest(0), at(support, 0.65), at(support, 2.9), rest(3.6)],
-                right: [rest(0), at(chin, 0.65), at(chin, 2.9), rest(3.6)],
-                head: [
-                    Turn(time: 0), Turn(time: 0.7, pitch: 5, yaw: -5, roll: 6), Turn(time: 1.5, pitch: 8, yaw: -5, roll: 6),
-                    Turn(time: 1.9, pitch: 4, yaw: -5, roll: 6), Turn(time: 2.4, pitch: 8, yaw: -5, roll: 6), Turn(time: 2.9, pitch: 5, yaw: -5, roll: 6), Turn(time: 3.6),
-                ]
-            ))
-        }
-
-        // 喜ぶ：両手をにぎって、小さく弾む
-        do {
-            let low = (V(0.36, -0.78, 0.51), V(0.10, 0.82, 0.56)), high = (V(0.38, -0.66, 0.65), V(0.10, 0.90, 0.43))
-            let palm = V(-1, 0, 0.2)
-            func k(_ time: Double, _ p: (V, V)) -> Arm { key(time, p.0, p.1, palm: palm, fingers: 0.95) }
-            let arms = [rest(0), k(0.35, low), k(0.6, high), k(0.85, low), k(1.1, high), k(1.35, low), k(1.8, low), rest(2.5)]
-            list.append(Gesture(
-                name: "Joy", category: .happy, duration: 2.5,
-                left: arms, right: arms,
-                head: [Turn(time: 0), Turn(time: 0.4, pitch: -5, roll: 3), Turn(time: 1.1, pitch: -5, roll: -3), Turn(time: 1.8, pitch: -4), Turn(time: 2.5)],
-                hips: [Shift(time: 0), Shift(time: 0.25, y: -0.03), Shift(time: 0.5), Shift(time: 0.8, y: -0.025), Shift(time: 1.05), Shift(time: 1.3, y: -0.02), Shift(time: 1.6), Shift(time: 2.5)]
-            ))
-        }
-
-        // 驚く：両手を開いて上げ、上半身を引く
-        do {
-            let palm = V(0, 0, 1)
-            let arms = [
-                rest(0), key(0.22, V(0.74, -0.58, 0.34), V(0.36, 0.80, 0.48), palm: palm, fingers: 0),
-                key(0.5, V(0.70, -0.62, 0.36), V(0.40, 0.74, 0.54), palm: palm, fingers: 0.03),
-                key(1.4, V(0.70, -0.62, 0.36), V(0.40, 0.74, 0.54), palm: palm, fingers: 0.05), rest(2.3),
-            ]
-            list.append(Gesture(
-                name: "Surprise", category: .surprise, duration: 2.3,
-                left: arms, right: arms,
-                head: [Turn(time: 0), Turn(time: 0.22, pitch: -7), Turn(time: 0.5, pitch: -5), Turn(time: 1.4, pitch: -4), Turn(time: 2.3)],
-                torso: [Turn(time: 0), Turn(time: 0.22, pitch: -8), Turn(time: 0.5, pitch: -6), Turn(time: 1.4, pitch: -5), Turn(time: 2.3)],
-                hips: [Shift(time: 0), Shift(time: 0.22, z: -0.02), Shift(time: 1.4, z: -0.02), Shift(time: 2.3)]
-            ))
-        }
-
-        // 示す：両手を前へ出して、手のひらを上に向ける
-        do {
-            let up = V(0.28, -0.84, 0.46), palm = V(0, 1, 0)
-            func k(_ time: Double, _ lower: V) -> Arm { key(time, up, lower, palm: palm, fingers: 0.1) }
-            let arms = [rest(0), k(0.45, V(0.26, 0.02, 0.97)), k(0.85, V(0.30, -0.16, 0.94)), k(1.25, V(0.26, 0.04, 0.97)), k(1.65, V(0.36, -0.14, 0.92)), k(2.1, V(0.30, 0, 0.95)), rest(2.9)]
-            list.append(Gesture(
-                name: "Present", category: .present, duration: 2.9,
-                left: arms, right: arms,
-                head: [Turn(time: 0), Turn(time: 0.85, pitch: 4), Turn(time: 1.25), Turn(time: 1.65, pitch: 4), Turn(time: 2.1), Turn(time: 2.9)]
-            ))
-        }
-
-        // 示す：片手を横へ出して、そちらを見る
+        // 示す：片手を横へ出して、そちらを見る。上げるのは体の左の手。逆の手で示すときは、左右を入れ替えたものを使う
         do {
             let up = V(0.46, -0.82, 0.33), palm = V(0, 1, 0.2)
             list.append(Gesture(
-                name: "Show", category: .present, duration: 2.7,
+                name: "Show", category: .talk, duration: 2.7, sided: true,
                 left: [rest(0), key(0.5, up, V(0.80, 0, 0.60), palm: palm, fingers: 0.05), key(1.2, up, V(0.86, 0.06, 0.50), palm: palm, fingers: 0.05), key(1.9, up, V(0.80, 0, 0.60), palm: palm, fingers: 0.05), rest(2.7)],
                 head: [Turn(time: 0), Turn(time: 0.6, yaw: 9), Turn(time: 1.8, yaw: 9), Turn(time: 2.7)],
                 torso: [Turn(time: 0), Turn(time: 0.6, yaw: 4), Turn(time: 1.8, yaw: 4), Turn(time: 2.7)]
-            ))
-        }
-
-        // 悲しむ：うつむいて、肩を落とす
-        do {
-            let arms = [rest(0), key(0.9, V(0.10, -0.98, 0.16), V(-0.04, -0.97, 0.24), fingers: 0.4, weight: 0.8), key(2.4, V(0.10, -0.98, 0.16), V(-0.04, -0.97, 0.24), fingers: 0.4, weight: 0.8), rest(3.4)]
-            list.append(Gesture(
-                name: "Sad", category: .sad, duration: 3.4,
-                left: arms, right: arms,
-                head: [Turn(time: 0), Turn(time: 0.9, pitch: 19, roll: 4), Turn(time: 2.4, pitch: 21, roll: 4), Turn(time: 3.4)],
-                torso: [Turn(time: 0), Turn(time: 0.9, pitch: 8), Turn(time: 2.4, pitch: 8), Turn(time: 3.4)],
-                hips: [Shift(time: 0), Shift(time: 0.9, y: -0.01), Shift(time: 2.4, y: -0.01), Shift(time: 3.4)]
-            ))
-        }
-
-        // 否定する：手を前で左右に振り、首を横に振る
-        do {
-            let up = V(0.30, -0.82, 0.48), palm = V(0, 0, 1)
-            func k(_ time: Double, _ lower: V) -> Arm { key(time, up, lower, palm: palm, fingers: 0.02) }
-            list.append(Gesture(
-                name: "No", category: .dismiss, duration: 2.3,
-                right: [rest(0), k(0.4, V(-0.22, 0.40, 0.89)), k(0.72, V(0.52, 0.36, 0.78)), k(1.02, V(-0.12, 0.40, 0.91)), k(1.32, V(0.52, 0.36, 0.78)), k(1.6, V(0.2, 0.4, 0.9)), rest(2.3)],
-                head: [Turn(time: 0), Turn(time: 0.45, yaw: -9), Turn(time: 0.75, yaw: 9), Turn(time: 1.05, yaw: -8), Turn(time: 1.35, yaw: 7), Turn(time: 1.8), Turn(time: 2.3)]
-            ))
-        }
-
-        // 話す：片手で拍子を取る
-        do {
-            let up = V(0.22, -0.90, 0.37)
-            list.append(Gesture(
-                name: "Talk 1", category: .talk, duration: 3.0,
-                right: [
-                    rest(0), key(0.4, up, V(0.10, 0.12, 0.99), fingers: 0.25), key(0.7, up, V(0.12, -0.12, 0.98), fingers: 0.25),
-                    key(1.0, up, V(0.14, 0.15, 0.98), fingers: 0.25), key(1.3, up, V(0.14, -0.10, 0.98), fingers: 0.2),
-                    key(1.75, up, V(0.40, 0.06, 0.91), palm: V(0, 1, 0.3), fingers: 0.08), key(2.2, up, V(0.40, 0.04, 0.91), palm: V(0, 1, 0.3), fingers: 0.08), rest(3.0),
-                ],
-                head: [Turn(time: 0), Turn(time: 0.7, pitch: 3, yaw: -3), Turn(time: 1.0, yaw: -3), Turn(time: 1.3, pitch: 3, yaw: -3), Turn(time: 1.75, yaw: -3, roll: -2), Turn(time: 2.2, yaw: -2), Turn(time: 3.0)]
             ))
         }
 
@@ -413,37 +330,36 @@ enum AvatarMotionAuthor {
             let up = V(0.24, -0.90, 0.36), palm = V(0, 1, 0.2)
             func k(_ time: Double, _ lower: V) -> Arm { key(time, up, lower, palm: palm, fingers: 0.1) }
             list.append(Gesture(
-                name: "Talk 2", category: .talk, duration: 3.2,
+                name: "Talk", category: .talk, duration: 3.2,
                 left: [rest(0), k(0.5, V(0.22, 0.05, 0.97)), k(0.9, V(0.42, -0.08, 0.90)), k(1.5, V(0.20, 0.10, 0.97)), k(1.9, V(0.44, -0.05, 0.90)), k(2.4, V(0.30, 0, 0.95)), rest(3.2)],
                 head: [Turn(time: 0), Turn(time: 0.9, pitch: 3, yaw: 4, roll: -2), Turn(time: 1.5, yaw: 4, roll: -2), Turn(time: 1.9, pitch: 3, yaw: 4, roll: -2), Turn(time: 2.4, yaw: 3), Turn(time: 3.2)]
             ))
         }
 
-        // 話す：両手を開いたり寄せたりする
-        do {
-            let up = V(0.24, -0.89, 0.39), palm = V(0, 1, 0.2)
-            let arms = [
-                rest(0), key(0.45, up, V(0.16, 0.04, 0.99), fingers: 0.15), key(0.85, up, V(0.46, -0.06, 0.89), palm: palm, fingers: 0.08),
-                key(1.3, up, V(0.14, 0.06, 0.99), fingers: 0.15), key(1.75, up, V(0.46, -0.04, 0.89), palm: palm, fingers: 0.08),
-                key(2.4, up, V(0.20, 0, 0.98), fingers: 0.15), rest(3.3),
-            ]
-            list.append(Gesture(
-                name: "Talk 3", category: .talk, duration: 3.3,
-                left: arms, right: arms,
-                head: [Turn(time: 0), Turn(time: 0.85, pitch: 2, roll: 3), Turn(time: 1.3), Turn(time: 1.75, pitch: 2, roll: -3), Turn(time: 2.4), Turn(time: 3.3)]
-            ))
-        }
         return list
     }()
 }
 
-extension AvatarMotionLibrary {
-    /// アプリに入っている体のアニメーション（待機、会話、あいさつなど）
-    public static let builtin: [AvatarMotionClip] = AvatarMotionAuthor.gestures.map(AvatarMotionAuthor.clip)
-
-    /// 使う体のアニメーション。読み込んだものがある場面は、読み込んだものを使う。無い場面は、アプリに入っているもの
-    public static func merged(imported: [AvatarMotionClip]) -> [AvatarMotionClip] {
-        let covered = Set(imported.map(\.category))
-        return imported + builtin.filter { !covered.contains($0.category) }
+/// アプリに入っている体のアニメーション。体のアニメーションは、これだけを使う（ファイルからは読み込まない）
+public enum AvatarMotionLibrary {
+    /// アプリに入っているアニメーションの、画面に出す名前
+    public static func builtinTitle(_ name: String) -> String {
+        switch name {
+        case "Idle": L("待機", "Idle")
+        case "Wave": L("手を振る", "Wave")
+        case "Bow": L("おじぎ", "Bow")
+        case "Nod": L("うなずく", "Nod")
+        case "Show": L("示す", "Present")
+        case "Talk": L("会話", "Talking")
+        default: name
+        }
     }
+
+    /// アプリに入っている体のアニメーション（待機、会話、あいさつ）。横を示す動きは、体の左の手を上げる
+    public static let builtin: [AvatarMotionClip] = AvatarMotionAuthor.gestures.map(AvatarMotionAuthor.clip)
+    /// 横を示す動きを、体の右の手を上げるものに入れ替えたもの
+    public static let builtinFlipped: [AvatarMotionClip] = AvatarMotionAuthor.gestures.map { AvatarMotionAuthor.clip($0.sided ? $0.mirrored : $0) }
+
+    /// 使う体のアニメーション。flipped なら、横を示す動きで体の右の手を上げる
+    public static func clips(flipped: Bool = false) -> [AvatarMotionClip] { flipped ? builtinFlipped : builtin }
 }

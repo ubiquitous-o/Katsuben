@@ -47,7 +47,7 @@ public final class Exporter: @unchecked Sendable {
         }
         var motions = motions
         if motions == nil, manifest.avatar.enabled, manifest.avatar.kind == .vrm, manifest.avatar.motionMode == .auto, model != nil {
-            motions = AvatarMotionLibrary.merged(imported: AvatarMotionLibrary.clips())
+            motions = AvatarMotionLibrary.clips(flipped: manifest.avatar.pointsWithRightHand)
             if isCancelled { throw CancellationError() }
         }
         let box = RenderStateBox(RenderState(manifest: manifest, events: project.events, directory: project.url, voice: voice, model: model, character: character, body: body, motions: motions ?? []))

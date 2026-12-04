@@ -8,6 +8,10 @@ public struct AvatarModelRequest: Sendable, Equatable {
     /// 描く大きさ（ピクセル）
     public var width: Int
     public var height: Int
+    /// 表示範囲の外に足す余白（ピクセル）。腕を広げたり上げたりしても切れないように、外まで描く。
+    /// 絵の大きさは、幅が width + side × 2、高さが height + top。表示範囲は、その下の中央になる
+    public var side: Int = 0
+    public var top: Int = 0
     /// 寄り具合（0...1）。0 は全身、1 は顔
     public var zoom: Double
     /// 口の開き（0...1）
@@ -29,7 +33,7 @@ public struct AvatarModelRequest: Sendable, Equatable {
     public var pitch: Double = 0
     /// カメラ映像から読み取った姿勢。カメラ映像の動きを写すときだけ入る
     public var body: AvatarBodyPose?
-    /// 体のアニメーションの姿勢。自動で動かすときに、話しているあいだだけ入る
+    /// 体のアニメーションの姿勢。自動で動かすときに入る（待機・会話・最後のあいさつ）
     public var gesture: AvatarMotionPose?
 }
 
