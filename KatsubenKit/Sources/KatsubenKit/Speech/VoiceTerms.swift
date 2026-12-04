@@ -44,9 +44,18 @@ public enum VoicevoxCredit {
 }
 
 public extension ProjectManifest {
-    /// 自分で文面を書いていないときに入るクレジット文。キャラクターの声を使っていて、表記が要る声のときだけある
+    /// 自分で文面を書いていないときに入るクレジット文。表記が要る声や 3D モデルを使っているときだけある
     var automaticCreditText: String? {
-        voice.usesCharacterVoice ? voice.terms.credit : nil
+        let texts = [voice.usesCharacterVoice ? voice.terms.credit : nil, avatarCreditText].compactMap { $0 }
+        return texts.isEmpty ? nil : texts.joined(separator: " ／ ")
+    }
+
+    /// 3D モデルのアバターの作者が求めているクレジット表記。求められていなければ nil
+    var avatarCreditText: String? {
+        guard avatar.enabled, avatar.kind == .vrm, avatar.model != nil || avatar.sample != nil,
+              let credit = avatar.credit?.trimmingCharacters(in: .whitespacesAndNewlines), !credit.isEmpty
+        else { return nil }
+        return credit
     }
 
     /// 動画の中に入れるクレジット文。入れないなら nil

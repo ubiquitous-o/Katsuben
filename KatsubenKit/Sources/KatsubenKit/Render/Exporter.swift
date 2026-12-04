@@ -21,13 +21,30 @@ public final class Exporter: @unchecked Sendable {
     }
 
     /// progress は 0...1。メインスレッド以外から呼ばれる
-    public func export(project: Project, to url: URL, progress: @escaping @Sendable (Double) -> Void) async throws {
+    /// model は 3D モデルのアバターを描くもの。渡さなければ、プロジェクトの 3D モデルをここで読み込む
+    /// （編集画面のものとは別に持つ。髪や服のゆれが、プレビューの再生位置に引きずられない）
+    /// character はキャラ素材の目録。渡さなければ、この Mac の素材置き場から探す
+    public func export(project: Project, to url: URL, model: (any AvatarModelSource)? = nil, character: AvatarCharacter? = nil, progress: @escaping @Sendable (Double) -> Void) async throws {
         let manifest = project.manifest
         let settings = manifest.export
         let canvas = manifest.canvasSize()
         // アバターの口は、声の大きさで動かす。先に調べておく
         let voice = manifest.avatar.enabled ? await VoiceLevels.load(project: project) : nil
-        let box = RenderStateBox(RenderState(manifest: manifest, events: project.events, directory: project.url, voice: voice))
+        var model = model
+        if model == nil, let modelURL = manifest.avatarModelURL(in: project.url) {
+            model = try await AvatarModel.load(url: modelURL)
+        }
+        var character = character
+        if character == nil, manifest.avatar.enabled, manifest.avatar.kind == .character {
+            character = AvatarCharacterLibrary.character(named: manifest.avatar.character)
+        }
+        // カメラ映像の動きを写すなら、先に調べておく（編集画面で調べた記録があれば、それを使う）
+        var body: AvatarBodyTrack?
+        if manifest.avatar.enabled, manifest.avatar.motionMode == .camera {
+            body = await AvatarBodyTrack.load(project: project)
+            if isCancelled { throw CancellationError() }
+        }
+        let box = RenderStateBox(RenderState(manifest: manifest, events: project.events, directory: project.url, voice: voice, model: model, character: character, body: body))
         // トリム・カット・早送りは、合成の時間軸に反映済み。先頭から最後まで読む
         let built = try await CompositionBuilder.build(project: project, box: box, canvas: canvas, fps: settings.fps)
 

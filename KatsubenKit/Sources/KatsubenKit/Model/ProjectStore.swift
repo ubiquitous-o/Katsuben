@@ -107,7 +107,7 @@ public enum ProjectStore {
         let voiceDirectory = url.appendingPathComponent("voice", isDirectory: true)
         manifest.voice.clips.removeAll { !Project.isContained($0.file, in: voiceDirectory) }
         let avatarDirectory = Project.avatarDirectory(in: url)
-        manifest.avatar.files = manifest.avatar.files.filter { Project.isContained($0.value, in: avatarDirectory) }
+        if let name = manifest.avatar.model, !Project.isContained(name, in: avatarDirectory) { manifest.avatar.model = nil }
         let eventsURL = url.appendingPathComponent(manifest.media.eventsFile)
         let events = (try? decoder().decode(RecordedEvents.self, from: Data(contentsOf: eventsURL))) ?? RecordedEvents()
         return Project(url: url, manifest: manifest, events: events)

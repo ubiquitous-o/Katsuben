@@ -4,6 +4,13 @@ import SwiftUI
 
 /// 編集画面。左にプレビューとタイムライン、右に設定
 struct EditorView: View {
+    /// プレビューの上でのドラッグ。3D モデルの絵の上から始めたものだけ、モデルの向きを変える
+    private enum AvatarDrag {
+        case ignored
+        case turning(yaw: Double, pitch: Double, isFirst: Bool)
+    }
+
+    @State private var avatarDrag: AvatarDrag?
     @EnvironmentObject private var app: AppModel
     @ObservedObject var model: EditorModel
 
@@ -98,7 +105,8 @@ struct EditorView: View {
                         .frame(width: rect.width, height: rect.height)
                         .position(x: rect.midX, y: rect.midY)
                         .shadow(radius: 8, y: 3)
-                    // 選択中のズームがあれば、クリックした場所を中心にする
+                    // 選択中のズームがあれば、クリックした場所を中心にする。
+                    // 3D モデルのアバターの上でドラッグすると、モデルの向きを変える
                     Color.clear
                         .contentShape(Rectangle())
                         .frame(width: rect.width, height: rect.height)
@@ -107,6 +115,25 @@ struct EditorView: View {
                             guard model.selectedZoomID != nil, rect.width > 0, rect.height > 0 else { return }
                             let p = CGPoint(x: (value.location.x) / rect.width, y: (value.location.y) / rect.height)
                             model.setZoomCenter(previewFraction: p)
+                        })
+                        .simultaneousGesture(DragGesture(minimumDistance: 3).onChanged { value in
+                            guard rect.width > 0, rect.height > 0 else { return }
+                            if avatarDrag == nil {
+                                // モデルの絵の上から始めたドラッグだけ受け付ける
+                                let start = CGPoint(x: value.startLocation.x / rect.width, y: value.startLocation.y / rect.height)
+                                guard let area = model.avatarModelPreviewRect, area.contains(start) else {
+                                    avatarDrag = .ignored
+                                    return
+                                }
+                                avatarDrag = .turning(yaw: model.manifest.avatar.yaw, pitch: model.manifest.avatar.pitch, isFirst: true)
+                            }
+                            guard case .turning(let yaw, let pitch, let isFirst) = avatarDrag, let area = model.avatarModelPreviewRect else { return }
+                            let dx = value.translation.width / (area.width * rect.width)
+                            let dy = value.translation.height / (area.height * rect.height)
+                            model.rotateAvatarModel(from: (yaw, pitch), dx: dx, dy: dy, isFirst: isFirst)
+                            avatarDrag = .turning(yaw: yaw, pitch: pitch, isFirst: false)
+                        }.onEnded { _ in
+                            avatarDrag = nil
                         })
                 } else {
                     ProgressView(L("読み込み中…", "Loading…"))

@@ -6,15 +6,20 @@ import AVFoundation
 public struct VoiceLevels: Equatable, Sendable {
     /// 1 秒あたりの個数
     public static let rate = 60.0
+    /// 扱う長さの上限（秒）。これより長い値は、保存ファイルが壊れているとみなす
+    static let longest = 24.0 * 3600
 
     public let values: [Float]
+    /// 声の高さ（Hz）。values と同じ刻み。声の高さが決まらない所（無音、息、物音）は 0。調べていなければ空
+    public let pitch: [Float]
     /// 静かなあいだの大きさ（dB）
     public let floor: Double
     /// 声が出ているあいだの、大きいほうの大きさ（dB）
     public let peak: Double
 
-    public init(values: [Float]) {
+    public init(values: [Float], pitch: [Float] = []) {
         self.values = values
+        self.pitch = pitch
         let sorted = values.map(Self.decibels).sorted()
         func pick(_ fraction: Double) -> Double {
             guard !sorted.isEmpty else { return Self.silence }
@@ -50,13 +55,22 @@ public extension VoiceLevels {
     /// 動画で鳴る声（収録したマイクの声、またはキャラクター音声）の大きさを調べる。声が無ければ nil
     static func load(project: Project) async -> VoiceLevels? {
         let manifest = project.manifest
-        let total = Int((manifest.media.duration * rate).rounded(.up))
+        // 長さや位置は保存ファイルから来る。壊れた値（無限大や極端に大きい数）で落ちないようにする
+        let duration = manifest.media.duration
+        guard duration.isFinite, duration > 0 else { return nil }
+        let total = Int((min(duration, longest) * rate).rounded(.up))
         guard total > 0 else { return nil }
         var values = [Float](repeating: 0, count: total)
-        func place(_ part: [Float], at seconds: Double) {
+        var pitch = [Float](repeating: 0, count: total)
+        func place(_ part: Measured, at seconds: Double) {
+            guard seconds.isFinite, abs(seconds) <= longest else { return }
             let shift = Int((seconds * rate).rounded())
-            for (i, value) in part.enumerated() where i + shift >= 0 && i + shift < total {
-                values[i + shift] = max(values[i + shift], value)
+            for (i, value) in part.levels.enumerated() where i + shift >= 0 && i + shift < total {
+                // 重なった所は、大きいほうの声を使う
+                if value >= values[i + shift] {
+                    values[i + shift] = value
+                    pitch[i + shift] = i < part.pitch.count ? part.pitch[i] : 0
+                }
             }
         }
 
@@ -67,24 +81,35 @@ public extension VoiceLevels {
                 if Task.isCancelled { return nil }
                 guard let start = starts[clip.captionID], Project.isContained(clip.file, in: project.voiceDirectory) else { continue }
                 let url = project.voiceDirectory.appendingPathComponent(clip.file)
-                guard FileManager.default.fileExists(atPath: url.path), let part = try? await measure(url: url) else { continue }
+                guard FileManager.default.fileExists(atPath: url.path), let part = try? await measureVoice(url: url) else { continue }
                 place(part, at: start)
             }
         } else if let mic = project.micURL, FileManager.default.fileExists(atPath: mic.path) {
-            guard let part = try? await measure(url: mic) else { return nil }
+            guard let part = try? await measureVoice(url: mic) else { return nil }
             place(part, at: manifest.media.micOffset)
         } else {
             return nil
         }
-        return Task.isCancelled ? nil : VoiceLevels(values: values)
+        return Task.isCancelled ? nil : VoiceLevels(values: values, pitch: pitch)
     }
 
     private static let sampleRate = 24_000
 
+    /// 音声ファイル 1 つを調べた結果。大きさと高さ（どちらも 1/60 秒ごと）
+    struct Measured {
+        var levels: [Float] = []
+        var pitch: [Float] = []
+    }
+
     /// 音声ファイルを先頭から読み、1/60 秒ごとの実効値を返す
     static func measure(url: URL) async throws -> [Float] {
+        try await measureVoice(url: url).levels
+    }
+
+    /// 音声ファイルを先頭から読み、1/60 秒ごとの実効値と声の高さを返す
+    static func measureVoice(url: URL) async throws -> Measured {
         let asset = AVURLAsset(url: url)
-        guard let track = try await asset.loadTracks(withMediaType: .audio).first else { return [] }
+        guard let track = try await asset.loadTracks(withMediaType: .audio).first else { return Measured() }
         let reader = try AVAssetReader(asset: asset)
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
             AVFormatIDKey: kAudioFormatLinearPCM,
@@ -96,7 +121,7 @@ public extension VoiceLevels {
             AVLinearPCMIsNonInterleaved: false,
         ])
         output.alwaysCopiesSampleData = false
-        guard reader.canAdd(output) else { return [] }
+        guard reader.canAdd(output) else { return Measured() }
         reader.add(output)
         guard reader.startReading() else {
             throw reader.error ?? NSError(domain: "Katsuben", code: 40, userInfo: [NSLocalizedDescriptionKey: L("音声を読み込めませんでした。", "Could not read the audio.")])
@@ -104,9 +129,12 @@ public extension VoiceLevels {
 
         let window = sampleRate / Int(rate)
         var values: [Float] = []
+        var pitches: [Float] = []
         var sum: Float = 0
         var filled = 0
         var scratch: [Float] = []
+        // 声の高さは、直前の約 43 ミリ秒の波形から調べる
+        var recent = [Float](repeating: 0, count: PitchFinder.span)
         while let sample = output.copyNextSampleBuffer() {
             if Task.isCancelled {
                 reader.cancelReading()
@@ -127,10 +155,14 @@ public extension VoiceLevels {
                     var part: Float = 0
                     vDSP_svesq(samples.baseAddress! + i, 1, &part, vDSP_Length(n))
                     sum += part
+                    recent.removeFirst(n)
+                    recent.append(contentsOf: UnsafeBufferPointer(start: samples.baseAddress! + i, count: n))
                     filled += n
                     i += n
                     if filled == window {
-                        values.append((sum / Float(window)).squareRoot())
+                        let level = (sum / Float(window)).squareRoot()
+                        values.append(level)
+                        pitches.append(level > 0.002 ? PitchFinder.pitch(of: recent, sampleRate: sampleRate) : 0)
                         sum = 0
                         filled = 0
                     }
@@ -140,7 +172,69 @@ public extension VoiceLevels {
         if reader.status == .failed {
             throw reader.error ?? NSError(domain: "Katsuben", code: 41, userInfo: [NSLocalizedDescriptionKey: L("音声の読み込み中にエラーが発生しました。", "An error occurred while reading the audio.")])
         }
-        if filled > window / 2 { values.append((sum / Float(filled)).squareRoot()) }
-        return values
+        if filled > window / 2 {
+            values.append((sum / Float(filled)).squareRoot())
+            pitches.append(0)
+        }
+        return Measured(levels: values, pitch: pitches)
+    }
+}
+
+/// 短い波形から、声の高さ（基本周波数）を調べる。
+/// 波形を少しずらして自分と比べ、いちばんよく重なるずれ幅を周期とみなす（自己相関）
+enum PitchFinder {
+    /// 調べる波形の長さ（サンプル数）。低い声（75 Hz）の 3 周期ぶんより少し長い
+    static let span = 1026
+    /// 人の声として扱う高さの範囲（Hz）
+    static let lowest = 75.0
+    static let highest = 420.0
+
+    /// 声の高さ（Hz）。はっきりした周期が無ければ 0
+    static func pitch(of samples: [Float], sampleRate: Int) -> Float {
+        // 3 つずつ平均して、粗くする（計算を軽くし、高い雑音を落とす）
+        let step = 3
+        let count = samples.count / step
+        guard count > 64 else { return 0 }
+        var x = [Float](repeating: 0, count: count)
+        var mean: Float = 0
+        for i in 0..<count {
+            let v = (samples[i * step] + samples[i * step + 1] + samples[i * step + 2]) / 3
+            x[i] = v
+            mean += v
+        }
+        mean /= Float(count)
+        for i in 0..<count { x[i] -= mean }
+        let rate = Double(sampleRate) / Double(step)
+        let minLag = max(Int(rate / highest), 2)
+        let maxLag = min(Int(rate / lowest), count / 2)
+        guard maxLag > minLag else { return 0 }
+
+        var scores = [Float](repeating: 0, count: maxLag + 2)
+        var best: Float = 0
+        x.withUnsafeBufferPointer { p in
+            let base = p.baseAddress!
+            for lag in (minLag - 1)...(maxLag + 1) {
+                let n = vDSP_Length(count - lag)
+                var cross: Float = 0, a: Float = 0, b: Float = 0
+                vDSP_dotpr(base, 1, base + lag, 1, &cross, n)
+                vDSP_svesq(base, 1, &a, n)
+                vDSP_svesq(base + lag, 1, &b, n)
+                let scale = (a * b).squareRoot()
+                let score = scale > 0 ? cross / scale : 0
+                scores[lag] = score
+                if lag >= minLag, lag <= maxLag { best = max(best, score) }
+            }
+        }
+        // 周期のはっきりしない音（息、物音、子音）は、声の高さなしとする
+        guard best > 0.6 else { return 0 }
+        // 2 倍・3 倍の周期でも同じくらい重なる。いちばん短い周期（山になっている所）を選ぶ
+        for lag in minLag...maxLag where scores[lag] >= best * 0.92 && scores[lag] >= scores[lag - 1] && scores[lag] >= scores[lag + 1] {
+            // 山の頂上を、前後の値から細かく決める
+            let (l, c, r) = (scores[lag - 1], scores[lag], scores[lag + 1])
+            let curve = l - 2 * c + r
+            let shift = curve < 0 ? 0.5 * (l - r) / curve : 0
+            return Float(rate / (Double(lag) + Double(min(max(shift, -0.5), 0.5))))
+        }
+        return 0
     }
 }

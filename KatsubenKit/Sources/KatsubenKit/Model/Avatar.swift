@@ -4,63 +4,138 @@ import Foundation
 // MARK: - アバター（カメラ映像の代わりに出すキャラクター）
 
 public enum AvatarKind: String, Codable, CaseIterable, Sendable {
-    /// アプリに入っているキャラクター。素材を用意しなくても使える
-    case builtin
-    /// 利用者が用意した画像。口と目の状態ごとに 1 枚ずつ
-    case images
+    /// 部品（体・顔・目・口など）を重ねて作る立ち絵。nicotalk の「キャラ素材」か、YMM4 の「動く立ち絵」の形のフォルダ
+    case character
+    /// 3D モデル（VRM 形式）
+    case vrm
 
+    /// 名前は、読み込める素材の形式での呼び方に合わせる
     public var label: String {
         switch self {
-        case .builtin: L("標準キャラクター", "Built-in Character")
-        case .images: L("画像", "Images")
+        case .character: L("キャラ素材・動く立ち絵", "Chara-sozai / Tachie")
+        case .vrm: L("3D モデル（VRM）", "3D Model (VRM)")
         }
     }
 
-    /// 知らない種類（あとの版で増えたもの）が保存されていたら、標準キャラクターにする
+    /// 知らない種類（あとの版で増えたものや、無くなった標準キャラクター・画像）が保存されていたら、キャラ素材にする。
+    /// 素材が選ばれていなければ、何も出ない
     public init(from decoder: Decoder) throws {
         let raw = try decoder.singleValueContainer().decode(String.self)
-        self = AvatarKind(rawValue: raw) ?? .builtin
+        self = AvatarKind(rawValue: raw) ?? .character
     }
 }
 
-/// 画像のアバターの状態。口（閉じる・開く）と目（開く・閉じる）の組み合わせ
-public enum AvatarPose: String, Codable, CaseIterable, Sendable {
-    case idle, talk, blink, blinkTalk
+/// キャラ素材の部品の種類。フォルダの名前で決まっている
+public enum AvatarPart: String, Codable, CaseIterable, Sendable {
+    case back, body, face, hair, mouth, eye, brow, other
 
-    public var label: String {
+    /// 素材のフォルダの名前
+    public var folder: String {
         switch self {
-        case .idle: L("通常", "Idle")
-        case .talk: L("発話", "Speaking")
-        case .blink: L("まばたき", "Blink")
-        case .blinkTalk: L("まばたき＋発話", "Blink + Speaking")
+        case .back: "後"
+        case .body: "体"
+        case .face: "顔"
+        case .hair: "髪"
+        case .mouth: "口"
+        case .eye: "目"
+        case .brow: "眉"
+        case .other: "他"
         }
     }
 
-    /// プロジェクトの中に置くときのファイル名
-    public var fileName: String { "\(rawValue).png" }
-
-    /// 口と目の状態に合う画像を、使いたい順に並べたもの。無い画像は、近い状態のもので代える。
-    /// 口の動きを優先する（まばたきの絵が無くても、口は動かす）
-    public static func candidates(mouthOpen: Bool, blink: Bool) -> [AvatarPose] {
-        switch (mouthOpen, blink) {
-        case (true, true): [.blinkTalk, .talk, .blink, .idle]
-        case (true, false): [.talk, .idle, .blinkTalk, .blink]
-        case (false, true): [.blink, .idle, .blinkTalk, .talk]
-        case (false, false): [.idle, .blink, .talk, .blinkTalk]
+    /// 設定画面での呼び方。素材の形式での呼び方（フォルダの名前）をそのまま使う。顔は、YMM4 では「顔色」
+    public func label(ymm4: Bool = false) -> String {
+        let name = self == .face && ymm4 ? "顔色" : folder
+        let english: String
+        switch self {
+        case .back: english = "Back"
+        case .body: english = "Body"
+        case .face: english = ymm4 ? "Complexion" : "Face"
+        case .hair: english = "Hair"
+        case .mouth: english = "Mouth"
+        case .eye: english = "Eyes"
+        case .brow: english = "Brows"
+        case .other: english = "Other"
         }
+        return L(name, "\(english) (\(name))")
+    }
+
+    /// 素材のフォルダの名前として読むもの。顔は、YMM4 では「顔色」
+    public var folders: [String] { self == .face ? ["顔", "顔色"] : [folder] }
+
+    /// 設定画面に並べる順
+    public static let menuOrder: [AvatarPart] = [.body, .face, .hair, .brow, .eye, .mouth, .back, .other]
+}
+
+/// 3D モデルの、映す範囲の以前の選び方（3 つから選ぶ）。以前のプロジェクトを読むときだけ使う
+enum AvatarFraming: String, Codable {
+    case bust, upperBody, fullBody
+
+    /// いまの設定（寄り具合）での値
+    var zoom: Double {
+        switch self {
+        case .fullBody: 0
+        case .upperBody: 0.5
+        case .bust: 0.75
+        }
+    }
+
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = AvatarFraming(rawValue: raw) ?? .upperBody
+    }
+}
+
+/// アバターの動かし方
+public enum AvatarMotionMode: String, Codable, CaseIterable, Sendable {
+    /// 声の大きさ・抑揚と、字幕の言葉に合わせて、体を自動で動かす
+    case auto
+    /// カメラ映像に映っている人の動き（頭・肩・腕）を写す
+    case camera
+    /// 体は動かさず、口・目・表情だけ動かす
+    case face
+
+    public var label: String {
+        switch self {
+        case .auto: L("自動（声と言葉）", "Automatic (Voice and Words)")
+        case .camera: L("カメラ映像の動き", "Motion from Camera")
+        case .face: L("顔のみ", "Face Only")
+        }
+    }
+
+    /// 知らない方式が保存されていたら、自動にする
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = AvatarMotionMode(rawValue: raw) ?? .auto
     }
 }
 
 public struct AvatarSettings: Codable, Equatable, Sendable {
     /// 入れると、カメラ映像の代わりにアバターを出す
     public var enabled: Bool = false
-    public var kind: AvatarKind = .builtin
-    /// 標準キャラクターの体の色
-    public var color = RGBA(0.40, 0.74, 0.96)
-    /// 画像のアバターのファイル名（プロジェクトの avatar フォルダの中）。キーは AvatarPose の名前
-    public var files: [String: String] = [:]
-    /// 画像を選び直したときに変わる値。同じファイル名でも、中身が変わったことがわかるようにする
+    public var kind: AvatarKind = .character
+    /// 素材を選び直したときに変わる値。同じファイル名でも、中身が変わったことがわかるようにする
     public var stamp: Double?
+    /// キャラ素材の名前（この Mac の素材置き場の中のフォルダ名）。素材そのものは、プロジェクトに入れない
+    public var character: String?
+    /// キャラ素材の、部品ごとの番号（"00" など）。キーは AvatarPart の名前。無い部品は重ねない
+    public var parts: [String: String] = [:]
+    /// キャラ素材の、話しているあいだだけ差し替える体の番号。差し替えないなら nil
+    public var talkingBody: String?
+    /// キャラ素材の、気分ごとに差し替える部品。キーは AvatarMood.Kind の名前、値は部品ごとの番号。
+    /// 差し替えない気分は入れない
+    public var moodParts: [String: [String: String]] = [:]
+    /// 3D モデルのファイル名（プロジェクトの avatar フォルダの中）
+    public var model: String?
+    /// アプリに入っているサンプルの 3D モデルの名前。サンプルを使っているときだけ入る
+    public var sample: String?
+    /// 3D モデルの作者が求めているクレジット表記。モデルを読み込んだときに、モデルの中の利用条件から入れる
+    public var credit: String?
+    /// 3D モデルの寄り具合（0...1）。0 は全身、0.5 は腰から上、0.75 は胸から上、1 は顔
+    public var zoom: Double = 0.5
+    /// 3D モデルの向き（ラジアン）。yaw は画面の右を向くと正、pitch は上から見下ろすと正
+    public var yaw: Double = 0
+    public var pitch: Double = 0
     public var anchor: OverlayAnchor = .bottomRight
     /// キャンバス短辺に対する高さの割合
     public var size: Double = 0.34
@@ -73,11 +148,13 @@ public struct AvatarSettings: Codable, Equatable, Sendable {
     public var sensitivity: Double = 0.5
     /// 動きの大きさ（0...1）。話し始めの弾みと、呼吸のゆれ
     public var motion: Double = 0.6
+    /// 動かし方（自動・カメラ映像・顔のみ）
+    public var motionMode: AvatarMotionMode = .auto
 
     public init() {}
 
     enum CodingKeys: String, CodingKey {
-        case enabled, kind, color, files, stamp, anchor, size, marginX, marginY, mirrored, sensitivity, motion
+        case enabled, kind, stamp, character, parts, talkingBody, moodParts, model, sample, credit, framing, zoom, yaw, pitch, anchor, size, marginX, marginY, mirrored, sensitivity, motion, motionMode
     }
 
     /// 無い項目は既定値にする。項目が増えても、以前のプロジェクトを読める
@@ -86,23 +163,80 @@ public struct AvatarSettings: Codable, Equatable, Sendable {
         let d = AvatarSettings()
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? d.enabled
         kind = try c.decodeIfPresent(AvatarKind.self, forKey: .kind) ?? d.kind
-        color = try c.decodeIfPresent(RGBA.self, forKey: .color) ?? d.color
-        files = try c.decodeIfPresent([String: String].self, forKey: .files) ?? d.files
         stamp = try c.decodeIfPresent(Double.self, forKey: .stamp)
+        character = try c.decodeIfPresent(String.self, forKey: .character)
+        parts = try c.decodeIfPresent([String: String].self, forKey: .parts) ?? d.parts
+        talkingBody = try c.decodeIfPresent(String.self, forKey: .talkingBody)
+        moodParts = try c.decodeIfPresent([String: [String: String]].self, forKey: .moodParts) ?? d.moodParts
+        model = try c.decodeIfPresent(String.self, forKey: .model)
+        sample = try c.decodeIfPresent(String.self, forKey: .sample)
+        credit = try c.decodeIfPresent(String.self, forKey: .credit)
         anchor = try c.decodeIfPresent(OverlayAnchor.self, forKey: .anchor) ?? d.anchor
-        size = try c.decodeIfPresent(Double.self, forKey: .size) ?? d.size
-        marginX = try c.decodeIfPresent(Double.self, forKey: .marginX) ?? d.marginX
-        marginY = try c.decodeIfPresent(Double.self, forKey: .marginY) ?? d.marginY
+        // 数値は範囲に収める。手で書き換えたファイルの極端な値で、描画が壊れないようにする
+        func number(_ key: CodingKeys, _ fallback: Double, _ range: ClosedRange<Double>) throws -> Double {
+            guard let value = try c.decodeIfPresent(Double.self, forKey: key), value.isFinite else { return fallback }
+            return min(max(value, range.lowerBound), range.upperBound)
+        }
+        // 寄り具合が無ければ、以前の選び方（胸から上・腰から上・全身）から決める
+        let legacy = try c.decodeIfPresent(AvatarFraming.self, forKey: .framing)?.zoom
+        zoom = try number(.zoom, legacy ?? d.zoom, 0...1)
+        yaw = try number(.yaw, d.yaw, -Double.pi...Double.pi)
+        pitch = try number(.pitch, d.pitch, -Self.pitchLimit...Self.pitchLimit)
+        size = try number(.size, d.size, 0.02...2)
+        marginX = try number(.marginX, d.marginX, -2...2)
+        marginY = try number(.marginY, d.marginY, -2...2)
         mirrored = try c.decodeIfPresent(Bool.self, forKey: .mirrored) ?? d.mirrored
-        sensitivity = try c.decodeIfPresent(Double.self, forKey: .sensitivity) ?? d.sensitivity
-        motion = try c.decodeIfPresent(Double.self, forKey: .motion) ?? d.motion
+        sensitivity = try number(.sensitivity, d.sensitivity, 0...1)
+        motion = try number(.motion, d.motion, 0...1)
+        motionMode = try c.decodeIfPresent(AvatarMotionMode.self, forKey: .motionMode) ?? d.motionMode
     }
 
-    public func file(for pose: AvatarPose) -> String? { files[pose.rawValue] }
+    /// 以前の選び方（framing）は、書き出さない
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(enabled, forKey: .enabled)
+        try c.encode(kind, forKey: .kind)
+        try c.encodeIfPresent(stamp, forKey: .stamp)
+        try c.encodeIfPresent(character, forKey: .character)
+        try c.encode(parts, forKey: .parts)
+        try c.encodeIfPresent(talkingBody, forKey: .talkingBody)
+        try c.encode(moodParts, forKey: .moodParts)
+        try c.encodeIfPresent(model, forKey: .model)
+        try c.encodeIfPresent(sample, forKey: .sample)
+        try c.encodeIfPresent(credit, forKey: .credit)
+        try c.encode(zoom, forKey: .zoom)
+        try c.encode(yaw, forKey: .yaw)
+        try c.encode(pitch, forKey: .pitch)
+        try c.encode(anchor, forKey: .anchor)
+        try c.encode(size, forKey: .size)
+        try c.encode(marginX, forKey: .marginX)
+        try c.encode(marginY, forKey: .marginY)
+        try c.encode(mirrored, forKey: .mirrored)
+        try c.encode(sensitivity, forKey: .sensitivity)
+        try c.encode(motion, forKey: .motion)
+        try c.encode(motionMode, forKey: .motionMode)
+    }
+
+    /// 上下に傾けられる角度の上限（ラジアン）
+    public static let pitchLimit = 0.6
+
+    /// 3D モデルの絵の、高さに対する幅の割合。全身は細く、寄るほど正方形に近づける
+    public static func aspect(zoom: Double) -> Double {
+        let z = min(max(zoom, 0), 1)
+        if z < 0.5 { return 0.55 + (0.9 - 0.55) * z / 0.5 }
+        if z < 0.75 { return 0.9 + (1.0 - 0.9) * (z - 0.5) / 0.25 }
+        return 1
+    }
+
+    /// キャラ素材の、選んでいる部品の番号。重ねないなら nil
+    public func part(_ part: AvatarPart) -> String? { parts[part.rawValue] }
 }
 
 public extension Project {
-    /// 画像のアバターを置くフォルダ
+    /// 3D モデルを、プロジェクトの中に置くときのファイル名
+    static let avatarModelFileName = "model.vrm"
+
+    /// アバターの画像と 3D モデルを置くフォルダ
     var avatarDirectory: URL { Self.avatarDirectory(in: url) }
 
     static func avatarDirectory(in directory: URL) -> URL {
@@ -114,16 +248,15 @@ public extension ProjectManifest {
     /// 収録した声の代わりに、キャラクター音声を鳴らすか
     var usesCharacterVoice: Bool { voice.mode == .character && !voice.clips.isEmpty }
 
-    /// 画像のアバターの場所。フォルダの外を指す名前や、無いファイルは入れない
-    func avatarImageURLs(in directory: URL) -> [AvatarPose: URL] {
-        guard avatar.enabled, avatar.kind == .images else { return [:] }
+    /// 3D モデルの場所。フォルダの外を指す名前や、無いファイルなら nil
+    func avatarModelURL(in directory: URL) -> URL? {
+        guard avatar.enabled, avatar.kind == .vrm else { return nil }
+        // サンプルは、アプリの中のファイルを使う
+        if let sample = avatar.sample { return AvatarSample.named(sample)?.url }
+        guard let name = avatar.model else { return nil }
         let folder = Project.avatarDirectory(in: directory)
-        var urls: [AvatarPose: URL] = [:]
-        for pose in AvatarPose.allCases {
-            guard let name = avatar.file(for: pose), Project.isContained(name, in: folder) else { continue }
-            let url = folder.appendingPathComponent(name)
-            if FileManager.default.fileExists(atPath: url.path) { urls[pose] = url }
-        }
-        return urls
+        guard Project.isContained(name, in: folder) else { return nil }
+        let url = folder.appendingPathComponent(name)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 }

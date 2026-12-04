@@ -397,7 +397,7 @@ final class RenderExportTests: XCTestCase {
     }
 
     func testBundledLicenseDocuments() throws {
-        for name in ["THIRD_PARTY_NOTICES.md", "ArgmaxOSS-LICENSE.txt", "ArgmaxOSS-NOTICES.txt"] {
+        for name in ["THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTICES.en.md", "ArgmaxOSS-LICENSE.txt", "ArgmaxOSS-NOTICES.txt", "VRMKit-LICENSE.txt"] {
             XCTAssertFalse(KatsubenResources.text(named: name).isEmpty, name)
         }
     }

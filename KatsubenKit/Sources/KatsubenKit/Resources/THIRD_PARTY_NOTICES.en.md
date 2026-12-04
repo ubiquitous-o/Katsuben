@@ -13,6 +13,13 @@ Last checked: 2026-12-04. Terms can change. Review the original documents linked
 
 Parts of Argmax OSS are based on swift-transformers (Copyright 2022 Hugging Face SAS, Apache License 2.0). The notice and the full text of the Apache License 2.0 are in "Argmax OSS NOTICES" in this window.
 
+### VRMKit 0.11.0
+- Used for: loading and rendering 3D avatar models (VRM format)
+- License: MIT License
+- Copyright (c) 2018 Tatsuya Tanaka
+- Full text: "VRMKit LICENSE" in this window
+- Source: https://github.com/tattn/VRMKit
+
 ## 2. Downloaded on use (not included in the app)
 
 | Item | When | Source | License |
@@ -63,3 +70,38 @@ Source: https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice
 There is no credit requirement for generated captions. Whisper's code and models are under the MIT License.
 
 Source: https://github.com/openai/whisper
+
+## 6. Avatar assets
+
+Katsuben bundles one sample 3D model. No other assets (Chara-sozai, Tachie, or 3D models) are bundled. It loads assets that you provide.
+
+### Sample 3D model (included in the app)
+
+| Model | Author | License | Credit | Source |
+|---|---|---|---|---|
+| VRM1_Constraint_Twist_Sample | pixiv Inc. ((c) 2022 pixiv Inc.) | VRM Public License 1.0 | Not required | https://github.com/vrm-c/vrm-specification/tree/master/samples/VRM1_Constraint_Twist_Sample |
+
+- Under the terms its author wrote into the file, it allows redistribution, use as an avatar by everyone, commercial use including by corporations, and modification (including redistribution of modified versions). The file is bundled unchanged from the source.
+- Credit is not required. Antisocial or hate use is not allowed.
+- All items of the terms are shown in the Camera tab of the editor when a model is selected. Full license text: https://vrm.dev/licenses/1.0/
+
+- **Terms differ for each asset.** Follow the terms set by the asset's author for use in videos, commercial use (including monetization), credit, and modification.
+
+### Chara-sozai / Tachie
+- Folders in the "chara-sozai" layout distributed at nicotalk & Chara-sozai Haifusho (as of Chara-sozai Script Ver4) and folders in YukkuriMovieMaker4's "animated tachie" layout can be imported.
+- Katsuben does not use the "Chara-sozai Script". It reads the folder layout (the naming rules for part folders and files) and renders the figure with its own code.
+- **Most Chara-sozai materials prohibit redistribution.** An imported material is stored only on this Mac (`~/Library/Application Support/Katsuben/characters`) and is not included in the project (`.katsuben`). Do not pass the material itself to others.
+- Materials distributed at nicotalk & Chara-sozai Haifusho set conditions such as no commercial use (with exceptions such as ad revenue for individuals who do not belong to a company), a request to register the parent work, and compliance with the guidelines of the character's original work. Conditions differ by material and may change. Check the distribution page and the documents supplied with the material.
+
+### 3D models (VRM format)
+- Only 3D models in VRM format (VRM 0.x / 1.0) can be loaded.
+- A model can carry terms of use written by its author. Katsuben shows the terms stated in the loaded model (author, who may use it as an avatar, commercial use, credit, and so on) in the Camera tab of the editor and in the export sheet. Some items may be missing, and some terms appear only on the distribution page, so check the distributor's description as well.
+- For a model that requires credit (Credit: Required in VRM 1.0, or a CC BY family license in VRM 0.x), Katsuben prepares the credit text automatically. With Show Credit in Video on, it appears in the video. While it is off, include the credit elsewhere, such as the video description.
+
+### Where 3D models are stored
+- The 3D model you choose is copied into the project (`.katsuben`). Sharing the project also shares the model. Do not share a project that contains an asset whose redistribution is not allowed.
+
+### Camera motion analysis
+- When Motion from Camera is selected, the joint positions of the person in the camera video are read with the Vision framework in macOS. The analysis runs on this Mac, and neither the video nor the result is sent anywhere. The result is stored inside the project (`avatar/camera-motion.plist`).
+
+Sources: VRM license items https://vrm.dev/licenses/1.0/ ; Chara-sozai Script terms http://www.nicotalk.com/kiyaku.html ; YukkuriMovieMaker4 "animated tachie" https://manjubox.net/ymm4/faq/立ち絵機能/動く立ち絵の作り方/

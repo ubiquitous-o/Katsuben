@@ -41,6 +41,18 @@ public final class EditorModel: ObservableObject {
     @Published var isMeasuringPerson = false
     /// アバターの口を動かすために、声の大きさを調べている最中か
     @Published var isMeasuringVoice = false
+    /// 3D モデルのアバターを読み込んでいるあいだ true
+    @Published var isLoadingAvatarModel = false
+    /// 読み込んだ 3D モデルの名前と利用条件
+    @Published var avatarModelInfo: AvatarModelInfo?
+    /// 3D モデルを読み込めなかったときの説明
+    @Published var avatarModelError: String?
+    /// この Mac に読み込んであるキャラ素材の名前
+    @Published private(set) var avatarCharacterNames: [String] = []
+    /// いま使っているキャラ素材（部品の目録）。素材が無ければ nil
+    @Published private(set) var avatarCharacter: AvatarCharacter?
+    /// アバターに写すために、カメラ映像の人の動きを調べている最中の進み具合（0...1）。調べていなければ nil
+    @Published private(set) var avatarBodyProgress: Double?
     /// 取り消し・やり直しのために取っておく、変更前の内容
     @Published private var undoStack: [ProjectManifest] = []
     @Published private var redoStack: [ProjectManifest] = []
@@ -60,6 +72,17 @@ public final class EditorModel: ObservableObject {
     /// この編集のあいだに人物の範囲を調べたか（見つからなくても、勝手に繰り返さない）
     private var personMeasured = false
     private var voiceTask: Task<Void, Never>?
+    private var avatarModel: AvatarModel?
+    /// avatarModel が、どのファイルを読み込んだものか
+    private var avatarModelKey: String?
+    private var avatarModelTask: Task<Void, Never>?
+    /// カメラ映像から読み取った姿勢
+    private var avatarBody: AvatarBodyTrack?
+    /// avatarBody が、どのカメラ映像を調べたものか
+    private var avatarBodyKey: String?
+    private var avatarBodyTask: Task<Void, Never>?
+    /// avatarCharacter が、どの素材を調べたものか
+    private var avatarCharacterKey: String?
     /// 動画で鳴る声の大きさ。アバターの口を動かすのに使う
     private var voiceLevels: VoiceLevels?
     /// voiceLevels が、どの声を調べたものか
@@ -116,6 +139,10 @@ public final class EditorModel: ObservableObject {
         isReady = true
         measurePersonBox()
         measureVoice()
+        refreshAvatarCharacters()
+        if loadAvatarCharacter() { box.state = makeState() }
+        loadAvatarModel()
+        loadAvatarBody()
         seek(to: 0)
     }
 
@@ -123,6 +150,8 @@ public final class EditorModel: ObservableObject {
         player.pause()
         work?.cancel()
         personTask?.cancel()
+        avatarModelTask?.cancel()
+        avatarBodyTask?.cancel()
         voiceTask?.cancel()
         rebuildTask?.cancel()
         saveNow()
@@ -145,12 +174,15 @@ public final class EditorModel: ObservableObject {
     }
 
     private func manifestChanged(from old: ProjectManifest) {
+        loadAvatarCharacter()
         let state = makeState()
         box.state = state
         timeMap = state.timeMap
         recordUndo(old)
         if old.camera.shape != manifest.camera.shape { measurePersonBox() }
         measureVoice()
+        loadAvatarModel()
+        loadAvatarBody()
         let editsChanged = old.edits != manifest.edits
         if editsChanged, currentTime > duration { currentTime = duration }
         if editsChanged || needsRebuild(old, manifest) {
@@ -211,7 +243,7 @@ public final class EditorModel: ObservableObject {
 
     /// いまの内容で、1 フレームを描くのに必要な情報をまとめる
     private func makeState() -> RenderState {
-        RenderState(manifest: manifest, events: events, directory: url, voice: voiceLevels)
+        RenderState(manifest: manifest, events: events, directory: url, voice: voiceLevels, model: avatarModel, character: avatarCharacter, body: avatarBody)
     }
 
     /// 止まっているときに、今のフレームを描き直させる
@@ -423,52 +455,285 @@ public final class EditorModel: ObservableObject {
         }
     }
 
-    /// 画像のアバターの、状態 1 つぶんの画像を選ぶ。選んだ画像は、縮めてプロジェクトのフォルダにコピーする
-    func chooseAvatarImage(_ pose: AvatarPose) {
+    /// 3D モデルのアバターを読み込む。3D モデルを出していて、まだ読み込んでいないファイルのときだけ動く
+    private func loadAvatarModel() {
+        let file = manifest.avatarModelURL(in: url)
+        let key = file.map { "\($0.path)|\(manifest.avatar.stamp ?? 0)" }
+        guard key != avatarModelKey else { return }
+        avatarModelKey = key
+        avatarModelTask?.cancel()
+        avatarModelTask = nil
+        avatarModelInfo = nil
+        avatarModelError = nil
+        if avatarModel != nil {
+            avatarModel = nil
+            box.state = makeState()
+            refreshFrame()
+        }
+        guard let file else {
+            isLoadingAvatarModel = false
+            return
+        }
+        isLoadingAvatarModel = true
+        avatarModelTask = Task { [weak self] in
+            let result: Result<AvatarModel, Error>
+            do {
+                result = .success(try await AvatarModel.load(url: file))
+            } catch {
+                result = .failure(error)
+            }
+            // 待っているあいだに別のモデルに変わっていたら、古い結果は使わない
+            guard let self, !Task.isCancelled, self.avatarModelKey == key else { return }
+            self.avatarModelTask = nil
+            self.isLoadingAvatarModel = false
+            switch result {
+            case .success(let model):
+                self.avatarModel = model
+                self.avatarModelInfo = model.info
+                // 作者が求めるクレジット表記を、プロジェクトに覚えておく（書き出しでも同じ文面を使う）。
+                // 利用者の操作ではないので、取り消しの対象にしない
+                if self.manifest.avatar.credit != model.info.credit {
+                    self.undoSuspended = true
+                    self.manifest.avatar.credit = model.info.credit
+                    self.undoSuspended = false
+                }
+                self.box.state = self.makeState()
+                self.refreshFrame()
+            case .failure(let error):
+                self.avatarModelError = L("3D モデルを読み込めませんでした。", "Could not load the 3D model.") + "\n" + error.localizedDescription
+            }
+        }
+    }
+
+    /// プレビューの中で、3D モデルのアバターが映っている範囲（左上が原点、0...1）。出していなければ nil
+    var avatarModelPreviewRect: CGRect? {
+        let settings = manifest.avatar
+        let canvas = previewCanvas
+        guard settings.enabled, settings.kind == .vrm, avatarModel != nil, canvas.width > 0, canvas.height > 0,
+              let size = FrameRenderer.avatarModelSize(settings: settings, canvas: canvas)
+        else { return nil }
+        let extent = CGSize(width: size.width, height: size.height)
+        let origin = FrameRenderer.avatarOrigin(settings: settings, size: extent, unit: min(canvas.width, canvas.height), canvas: canvas)
+        return CGRect(
+            x: origin.x / canvas.width, y: 1 - (origin.y + extent.height) / canvas.height,
+            width: extent.width / canvas.width, height: extent.height / canvas.height
+        )
+    }
+
+    /// 3D モデルの向きを変える。プレビューの上でモデルをドラッグしたときに使う。
+    /// start はドラッグを始めたときの向き、dx・dy はモデルの絵の幅・高さを 1 とした動き（右・下が正）
+    func rotateAvatarModel(from start: (yaw: Double, pitch: Double), dx: Double, dy: Double, isFirst: Bool) {
+        if isFirst { beginUndoStep() }
+        // 左右反転していたら、絵の上での向きも逆になる
+        let direction: Double = manifest.avatar.mirrored ? -1 : 1
+        var yaw = start.yaw + dx * .pi * direction
+        // 1 回転を超えたら、-180°...180° に戻す
+        yaw = (yaw + .pi).truncatingRemainder(dividingBy: 2 * .pi)
+        if yaw < 0 { yaw += 2 * .pi }
+        yaw -= .pi
+        let pitch = min(max(start.pitch + dy * 1.2, -AvatarSettings.pitchLimit), AvatarSettings.pitchLimit)
+        var avatar = manifest.avatar
+        avatar.yaw = yaw
+        avatar.pitch = pitch
+        manifest.avatar = avatar
+    }
+
+    func resetAvatarModelRotation() {
+        beginUndoStep()
+        var avatar = manifest.avatar
+        avatar.yaw = 0
+        avatar.pitch = 0
+        manifest.avatar = avatar
+    }
+
+    /// 3D モデル（VRM）を選ぶ。選んだファイルは、プロジェクトのフォルダにコピーする
+    func chooseAvatarModel() {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.image]
+        panel.allowedContentTypes = [UTType(filenameExtension: "vrm") ?? .data]
         panel.allowsMultipleSelection = false
-        panel.message = L("アバターの「\(pose.label)」に使用する画像を選択してください。", "Choose the image to use for the avatar’s “\(pose.label)” state.")
+        panel.message = L("アバターに使用する 3D モデル（VRM 形式）を選択してください。", "Choose the 3D model (VRM format) to use for the avatar.")
         guard panel.runModal() == .OK, let source = panel.url else { return }
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 2048,
-        ]
-        guard let input = CGImageSourceCreateWithURL(source as CFURL, nil),
-              let image = CGImageSourceCreateThumbnailAtIndex(input, 0, options as CFDictionary)
-        else {
-            notice = L("画像を読み込めませんでした。", "Could not read the image.")
-            return
-        }
-        // 透明な部分を残すため、PNG で保存する
         let folder = project.avatarDirectory
-        guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil,
-              let output = CGImageDestinationCreateWithURL(folder.appendingPathComponent(pose.fileName) as CFURL, UTType.png.identifier as CFString, 1, nil)
-        else {
-            notice = L("画像を保存できませんでした。", "Could not save the image.")
-            return
-        }
-        CGImageDestinationAddImage(output, image, nil)
-        guard CGImageDestinationFinalize(output) else {
-            notice = L("画像を保存できませんでした。", "Could not save the image.")
+        let target = folder.appendingPathComponent(Project.avatarModelFileName)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            // いったん別名でコピーしてから置き換える。途中で失敗しても、前のモデルを残す
+            let temporary = folder.appendingPathComponent(".\(UUID().uuidString).vrm")
+            try FileManager.default.copyItem(at: source, to: temporary)
+            if FileManager.default.fileExists(atPath: target.path) {
+                _ = try FileManager.default.replaceItemAt(target, withItemAt: temporary)
+            } else {
+                try FileManager.default.moveItem(at: temporary, to: target)
+            }
+        } catch {
+            notice = L("3D モデルを保存できませんでした。", "Could not save the 3D model.")
             return
         }
         beginUndoStep()
         var avatar = manifest.avatar
-        avatar.kind = .images
-        avatar.files[pose.rawValue] = pose.fileName
+        avatar.kind = .vrm
+        avatar.model = Project.avatarModelFileName
+        avatar.sample = nil
+        avatar.credit = nil
         avatar.stamp = Date().timeIntervalSinceReferenceDate
         manifest.avatar = avatar
     }
 
-    /// 画像のアバターの、状態 1 つぶんの画像を外す（ファイルは残す。取り消しで戻せる）
-    func clearAvatarImage(_ pose: AvatarPose) {
+    /// アプリに入っているサンプルの 3D モデルを使う
+    func useAvatarSample(_ sample: AvatarSample) {
         beginUndoStep()
         var avatar = manifest.avatar
-        avatar.files[pose.rawValue] = nil
+        avatar.kind = .vrm
+        avatar.sample = sample.id
+        avatar.credit = nil
         avatar.stamp = Date().timeIntervalSinceReferenceDate
         manifest.avatar = avatar
+    }
+
+    /// 3D モデルを外す（ファイルは残す。取り消しで戻せる）
+    func clearAvatarModel() {
+        beginUndoStep()
+        var avatar = manifest.avatar
+        avatar.model = nil
+        avatar.sample = nil
+        avatar.credit = nil
+        avatar.stamp = Date().timeIntervalSinceReferenceDate
+        manifest.avatar = avatar
+    }
+
+    // MARK: カメラ映像の動き
+
+    /// アバターに動きを写せるカメラ映像があるか
+    var hasCameraForAvatar: Bool { AvatarBodyTrack.key(for: project) != nil }
+
+    /// カメラ映像の動きを写す設定のときに、カメラ映像の人の動きを調べる。
+    /// 前に調べた記録がプロジェクトにあれば、それを使う
+    private func loadAvatarBody() {
+        let wanted = manifest.avatar.enabled && manifest.avatar.motionMode == .camera
+        let project = project
+        let key = wanted ? AvatarBodyTrack.key(for: project) : nil
+        guard key != avatarBodyKey else { return }
+        avatarBodyKey = key
+        avatarBodyTask?.cancel()
+        avatarBodyTask = nil
+        avatarBodyProgress = nil
+        let had = avatarBody != nil
+        avatarBody = nil
+        guard key != nil else {
+            if had {
+                box.state = makeState()
+                refreshFrame()
+            }
+            return
+        }
+        if let cached = AvatarBodyTrack.cached(project: project) {
+            avatarBody = cached
+            box.state = makeState()
+            refreshFrame()
+            return
+        }
+        if had { box.state = makeState() }
+        avatarBodyProgress = 0
+        let report: @Sendable (Double) -> Void = { [weak self] value in
+            Task { @MainActor in
+                guard let self, self.avatarBodyKey == key, self.avatarBodyProgress != nil else { return }
+                self.avatarBodyProgress = value
+            }
+        }
+        avatarBodyTask = Task { [weak self] in
+            let track = await AvatarBodyTrack.load(project: project, progress: report)
+            // 待っているあいだに設定が変わっていたら、古い結果は使わない
+            guard let self, !Task.isCancelled, self.avatarBodyKey == key else { return }
+            self.avatarBodyTask = nil
+            self.avatarBodyProgress = nil
+            self.avatarBody = track
+            self.box.state = self.makeState()
+            self.refreshFrame()
+        }
+    }
+
+    // MARK: キャラ素材
+
+    /// 気分ごとに差し替える部品の番号。差し替えないなら nil
+    func avatarMoodPart(_ kind: AvatarMood.Kind, _ part: AvatarPart) -> String? {
+        manifest.avatar.moodParts[kind.rawValue]?[part.rawValue]
+    }
+
+    func setAvatarMoodPart(_ kind: AvatarMood.Kind, _ part: AvatarPart, to id: String?) {
+        var parts = manifest.avatar.moodParts[kind.rawValue] ?? [:]
+        parts[part.rawValue] = id
+        manifest.avatar.moodParts[kind.rawValue] = parts.isEmpty ? nil : parts
+    }
+
+    /// いま選んでいるキャラ素材を、この Mac の素材置き場から調べる。変わったら true
+    @discardableResult
+    private func loadAvatarCharacter() -> Bool {
+        let name = manifest.avatar.enabled && manifest.avatar.kind == .character ? manifest.avatar.character : nil
+        let key = name.map { "\($0)|\(manifest.avatar.stamp ?? 0)" }
+        guard key != avatarCharacterKey else { return false }
+        avatarCharacterKey = key
+        avatarCharacter = AvatarCharacterLibrary.character(named: name)
+        return true
+    }
+
+    /// この Mac に読み込んであるキャラ素材の一覧を、調べ直す
+    func refreshAvatarCharacters() {
+        avatarCharacterNames = AvatarCharacterLibrary.names()
+    }
+
+    /// キャラ素材のフォルダを選んで、この Mac の素材置き場に読み込む。素材は、プロジェクトには入れない
+    func importAvatarCharacter() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.message = L("キャラ素材のフォルダ（「体」「目」「口」などのフォルダが入ったフォルダ）を選択してください。", "Choose a layered character folder (one that contains part folders such as 体, 目 and 口).")
+        guard panel.runModal() == .OK, let source = panel.url else { return }
+        do {
+            let name = try AvatarCharacterLibrary.importFolder(source)
+            refreshAvatarCharacters()
+            selectAvatarCharacter(name)
+        } catch {
+            notice = L("キャラ素材を読み込めませんでした。", "Could not import the layered character.") + "\n" + error.localizedDescription
+        }
+    }
+
+    /// 使うキャラ素材を選ぶ。部品は、素材のはじめの組み合わせにする
+    func selectAvatarCharacter(_ name: String?) {
+        beginUndoStep()
+        var avatar = manifest.avatar
+        avatar.kind = .character
+        avatar.character = name
+        avatar.parts = AvatarCharacterLibrary.character(named: name)?.defaultParts ?? [:]
+        avatar.talkingBody = nil
+        avatar.moodParts = [:]
+        avatar.stamp = Date().timeIntervalSinceReferenceDate
+        manifest.avatar = avatar
+    }
+
+    /// 素材に付いているセット（部品の組み合わせ）を当てる
+    func applyAvatarPreset(_ id: String) {
+        guard let character = avatarCharacter, let preset = character.presets.first(where: { $0.id == id }) else { return }
+        beginUndoStep()
+        manifest.avatar.parts = character.applying(preset, to: manifest.avatar.parts)
+    }
+
+    /// いまの部品の組み合わせに当たるセットの名前。当たるものが無ければ nil
+    var avatarPresetID: String? {
+        guard let character = avatarCharacter else { return nil }
+        let parts = manifest.avatar.parts
+        return character.presets.first { character.applying($0, to: parts) == parts }?.id
+    }
+
+    /// 素材置き場を Finder で開く。素材の削除は、利用者が Finder で行う
+    func revealAvatarCharacters() {
+        let folder = AvatarCharacterLibrary.directory
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        if let character = avatarCharacter {
+            NSWorkspace.shared.activateFileViewerSelecting([character.directory])
+        } else {
+            NSWorkspace.shared.open(folder)
+        }
     }
 
     // MARK: - 選択

@@ -62,7 +62,7 @@ struct VoiceTermsBox: View {
     }
 }
 
-/// 声のクレジットを動画の中に入れるかどうかと、その出し方
+/// 声や 3D モデルのクレジットを動画の中に入れるかどうかと、その出し方
 struct CreditControls: View {
     @ObservedObject var model: EditorModel
     /// 書き出し画面では、入れる・入れないと文面だけ見せる
@@ -84,7 +84,7 @@ struct CreditControls: View {
             if let text = model.manifest.creditText {
                 Text(L("表示テキスト: \(text)", "Text shown: \(text)")).font(.caption).foregroundStyle(.secondary)
             } else {
-                Text(L("現在の音声はクレジット表記が不要なため、何も表示されません。表示する場合はテキストを入力してください。", "The current voice does not require a credit, so nothing is shown. Enter text to show one."))
+                Text(L("現在の設定ではクレジット表記が不要なため、何も表示されません。表示する場合はテキストを入力してください。", "The current settings do not require a credit, so nothing is shown. Enter text to show one."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -190,5 +190,6 @@ struct LicenseDocument: Identifiable {
         .init(id: "notices", ja: "概要と音声の利用条件", en: "Overview and Voice Terms", file: "THIRD_PARTY_NOTICES", ext: "md", enFile: "THIRD_PARTY_NOTICES.en"),
         .init(id: "argmax-license", ja: "Argmax OSS（WhisperKit / TTSKit）LICENSE", en: "Argmax OSS (WhisperKit / TTSKit) LICENSE", file: "ArgmaxOSS-LICENSE", ext: "txt"),
         .init(id: "argmax-notices", ja: "Argmax OSS NOTICES", en: "Argmax OSS NOTICES", file: "ArgmaxOSS-NOTICES", ext: "txt"),
+        .init(id: "vrmkit-license", ja: "VRMKit LICENSE", en: "VRMKit LICENSE", file: "VRMKit-LICENSE", ext: "txt"),
     ]
 }

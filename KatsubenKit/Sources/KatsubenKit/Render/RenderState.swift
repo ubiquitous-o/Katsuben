@@ -48,12 +48,21 @@ public struct RenderState: Sendable {
     public var backdropURL: URL?
     /// アバターの口・まばたきの予定表
     public var avatar: AvatarTrack
-    /// 画像のアバターの場所。使わないなら空
-    public var avatarURLs: [AvatarPose: URL]
+    /// キャラ素材の、重ねる絵。使わない（またはこの Mac に素材が無い）なら nil
+    public var avatarLook: AvatarCharacterLook?
+    /// キャラ素材の、気分ごとに差し替える絵。差し替えを設定した気分だけ入る
+    public var avatarMoodLooks: [AvatarMood.Kind: AvatarCharacterLook] = [:]
+    /// 3D モデルのアバターを描くもの。使わない（またはまだ読み込めていない）なら nil
+    public var avatarModel: (any AvatarModelSource)?
+    /// カメラ映像から読み取った姿勢。カメラ映像の動きを写さない（またはまだ調べ終えていない）なら nil
+    public var avatarBody: AvatarBodyTrack?
 
-    /// directory はプロジェクトのフォルダ。ワイプの背景画像とアバターの画像を探すのに使う。
-    /// voice は動画で鳴る声の大きさ。アバターの口を動かすのに使う（無ければ口は動かない）
-    public init(manifest: ProjectManifest, events: RecordedEvents, directory: URL? = nil, voice: VoiceLevels? = nil) {
+    /// directory はプロジェクトのフォルダ。ワイプの背景画像を探すのに使う。
+    /// voice は動画で鳴る声の大きさ。アバターの口を動かすのに使う（無ければ口は動かない）。
+    /// model は読み込み済みの 3D モデル。3D モデルのアバターを出すときだけ使う。
+    /// character は調べ終えたキャラ素材。キャラ素材のアバターを出すときだけ使う。
+    /// body はカメラ映像から読み取った姿勢。カメラ映像の動きを写すときだけ使う
+    public init(manifest: ProjectManifest, events: RecordedEvents, directory: URL? = nil, voice: VoiceLevels? = nil, model: (any AvatarModelSource)? = nil, character: AvatarCharacter? = nil, body: AvatarBodyTrack? = nil) {
         self.manifest = manifest
         self.events = events
         timeMap = manifest.timeMap
@@ -61,11 +70,26 @@ public struct RenderState: Sendable {
         if manifest.avatar.enabled {
             // 音量を 0 にした声では、口を動かさない
             let audible = (manifest.usesCharacterVoice ? manifest.voice.volume : manifest.audio.micVolume) > 0.001
-            avatar = AvatarTrack(levels: audible ? voice : nil, duration: manifest.media.duration, sensitivity: manifest.avatar.sensitivity)
-            avatarURLs = directory.map { manifest.avatarImageURLs(in: $0) } ?? [:]
+            avatar = AvatarTrack(
+                levels: audible ? voice : nil, duration: manifest.media.duration, sensitivity: manifest.avatar.sensitivity,
+                captions: audible ? manifest.captions.segments : []
+            )
+            avatarBody = manifest.avatar.motionMode == .camera ? body : nil
+            avatarModel = manifest.avatar.kind == .vrm ? model : nil
+            avatarLook = manifest.avatar.kind == .character && character?.name == manifest.avatar.character
+                ? character?.look(for: manifest.avatar) : nil
+            if avatarLook != nil, let character {
+                for kind in AvatarMood.Kind.allCases {
+                    guard let parts = manifest.avatar.moodParts[kind.rawValue], !parts.isEmpty else { continue }
+                    var changed = manifest.avatar
+                    changed.parts.merge(parts) { _, new in new }
+                    avatarMoodLooks[kind] = character.look(for: changed)
+                }
+            }
         } else {
             avatar = .still
-            avatarURLs = [:]
+            avatarLook = nil
+            avatarModel = nil
         }
         zoom = ZoomTimeline(segments: manifest.zoom.segments, transition: manifest.zoom.transition)
         badges = KeyBadge.build(keys: events.keys, mode: manifest.keys.mode)

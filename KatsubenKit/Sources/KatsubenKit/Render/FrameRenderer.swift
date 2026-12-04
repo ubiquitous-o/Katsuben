@@ -16,9 +16,9 @@ extension RGBA {
 final class FrameRenderer {
     private let text = TextRasterizer()
     private let mouse = MouseGlyph()
-    private let glyph = AvatarGlyph()
 
-    func render(screen: CIImage?, camera: CIImage?, time: Double, state: RenderState, canvas: CGSize) -> CIImage {
+    /// model は、この時刻の 3D モデルの絵（背景は透明）。3D モデルのアバターのときだけ渡す
+    func render(screen: CIImage?, camera: CIImage?, time: Double, state: RenderState, canvas: CGSize, model: CIImage? = nil) -> CIImage {
         let m = state.manifest
         let layout = FrameLayout(canvas: canvas, source: m.media.size, settings: m.canvas)
         let canvasRect = CGRect(origin: .zero, size: canvas)
@@ -73,7 +73,7 @@ final class FrameRenderer {
 
         // アバター、またはカメラのワイプ。アバターを出すあいだは、カメラ映像は出さない
         if m.avatar.enabled {
-            output = avatar(time: time, state: state, layout: layout, over: output)
+            output = avatar(time: time, state: state, layout: layout, model: model, over: output)
         } else if m.camera.enabled, let camera {
             output = wipe(camera, settings: m.camera, state: state, layout: layout, over: output)
         }
@@ -414,26 +414,55 @@ final class FrameRenderer {
 
     // MARK: - アバター
 
-    /// 画像のアバター。同じ画像を毎フレーム読み直さないように、持っておく
-    private var avatarCache: (stamp: Double, urls: [AvatarPose: URL], images: [AvatarPose: CIImage])?
+    /// キャラ素材の部品の絵。同じ絵を毎フレーム読み直さないように、持っておく
+    private var partCache: (stamp: Double, images: [URL: CIImage]) = (0, [:])
 
-    private func avatarImages(_ state: RenderState) -> [AvatarPose: CIImage] {
-        let stamp = state.manifest.avatar.stamp ?? 0
-        if let cache = avatarCache, cache.stamp == stamp, cache.urls == state.avatarURLs { return cache.images }
-        var images: [AvatarPose: CIImage] = [:]
+    private func partImage(_ url: URL, stamp: Double) -> CIImage? {
+        // 素材を読み込み直したら、捨てて読み直す。部品を次々に選び替えても、増えすぎないようにする
+        if partCache.stamp != stamp || partCache.images.count > 400 { partCache = (stamp, [:]) }
+        if let image = partCache.images[url] { return image }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 2048,
+            kCGImageSourceThumbnailMaxPixelSize: 4096,
         ]
-        for (pose, url) in state.avatarURLs {
-            if let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-               let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
-                images[pose] = CIImage(cgImage: cg)
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        else { return nil }
+        let image = CIImage(cgImage: cg)
+        partCache.images[url] = image
+        return image
+    }
+
+    /// キャラ素材の部品を重ねた絵。口の開きと目の閉じ具合に合うコマを選ぶ
+    private func characterImage(_ look: AvatarCharacterLook, mouth: Double, blink: Double, talking: Bool, stamp: Double) -> CIImage? {
+        let rect = CGRect(origin: .zero, size: look.size)
+        var output: CIImage?
+        for part in look.layers(mouth: mouth, blink: blink, talking: talking) {
+            guard var layer = partImage(part.url, stamp: stamp) else { continue }
+            // 大きさの違う絵が混じっていたら、絵の大きさに合わせる
+            let e = layer.extent
+            if e.size != look.size, e.width > 0, e.height > 0 {
+                layer = layer.transformed(by: CGAffineTransform(scaleX: look.size.width / e.width, y: look.size.height / e.height))
+            }
+            if part.opacity < 0.999 {
+                layer = layer.applyingFilter("CIColorMatrix", parameters: ["inputAVector": CIVector(x: 0, y: 0, z: 0, w: max(part.opacity, 0))])
+            }
+            guard let below = output else {
+                output = layer
+                continue
+            }
+            if let blend = part.blend, let filter = CIFilter(name: blend) {
+                // 乗算などの重ね方。下の絵がある所にだけ効かせる（背景の透明な所に色が付かないようにする）
+                filter.setValue(layer, forKey: kCIInputImageKey)
+                filter.setValue(below, forKey: kCIInputBackgroundImageKey)
+                let blended = (filter.outputImage ?? below).cropped(to: rect)
+                output = blended.applyingFilter("CISourceInCompositing", parameters: [kCIInputBackgroundImageKey: below])
+                    .composited(over: below)
+            } else {
+                output = layer.composited(over: below)
             }
         }
-        avatarCache = (stamp, state.avatarURLs, images)
-        return images
+        return output?.cropped(to: rect)
     }
 
     /// アバターを置く場所（動きを付ける前）。size は絵の大きさ
@@ -452,51 +481,141 @@ final class FrameRenderer {
         return CGPoint(x: x.rounded(), y: y.rounded())
     }
 
+    /// 3D モデルの絵を描く大きさ（ピクセル）。出せない大きさなら nil
+    static func avatarModelSize(settings: AvatarSettings, canvas: CGSize) -> (width: Int, height: Int)? {
+        let h = (min(canvas.width, canvas.height) * settings.size).rounded()
+        guard h.isFinite, h >= 16, h <= 8192 else { return nil }
+        return (max(Int((h * AvatarSettings.aspect(zoom: settings.zoom)).rounded()), 1), Int(h))
+    }
+
+    /// time の 3D モデルの絵の注文。3D モデルのアバターを出さないなら nil
+    static func avatarModelRequest(time: Double, state: RenderState, canvas: CGSize) -> AvatarModelRequest? {
+        let settings = state.manifest.avatar
+        guard settings.enabled, settings.kind == .vrm, state.avatarModel != nil,
+              let size = avatarModelSize(settings: settings, canvas: canvas)
+        else { return nil }
+        // 速度を変えたクリップは音を消している。口も動かさない
+        let voiced = state.timeMap.rate(source: time) == 1
+        let track = state.avatar
+        return AvatarModelRequest(
+            time: time, width: size.width, height: size.height, zoom: settings.zoom,
+            mouth: voiced ? track.mouthOpenness(at: time) : 0,
+            blink: track.blinkAmount(at: time),
+            hop: voiced ? track.hop(at: time) : 0,
+            talk: voiced ? track.talkAmount(at: time) : 0,
+            motion: min(max(settings.motion, 0), 1),
+            mode: settings.motionMode,
+            cue: voiced ? track.cue(at: time) : .none,
+            yaw: settings.yaw, pitch: settings.pitch,
+            body: settings.motionMode == .camera ? state.avatarBody?.pose(at: time) : nil
+        )
+    }
+
+    /// 3D モデルの絵を、決まった大きさにして置く。体の途中で切れる範囲では、下の端をぼかして消す
+    private func placedModel(_ source: CIImage, settings: AvatarSettings, height h: CGFloat) -> CIImage? {
+        let e = source.extent
+        guard e.width > 0, e.height > 0, !e.isInfinite else { return nil }
+        let w = (h * AvatarSettings.aspect(zoom: settings.zoom)).rounded()
+        let rect = CGRect(x: 0, y: 0, width: w, height: h)
+        var placed = fit(source, source: e, into: rect).cropped(to: rect)
+        if settings.mirrored { placed = mirrored(placed) }
+        // 全身に近いほど、ぼかす幅を小さくする（足もとは消さない）
+        let fade = h * 0.1 * min(max(settings.zoom / 0.25, 0), 1)
+        guard fade >= 1 else { return placed }
+        let mask = CIFilter(name: "CILinearGradient", parameters: [
+            "inputPoint0": CIVector(x: 0, y: 0),
+            "inputColor0": CIColor(red: 0, green: 0, blue: 0, alpha: 0),
+            "inputPoint1": CIVector(x: 0, y: fade),
+            "inputColor1": CIColor(red: 1, green: 1, blue: 1, alpha: 1),
+        ])?.outputImage?.cropped(to: rect)
+        guard let mask else { return placed }
+        return placed.applyingFilter("CIBlendWithAlphaMask", parameters: [
+            kCIInputBackgroundImageKey: CIImage.empty(),
+            kCIInputMaskImageKey: mask,
+        ]).cropped(to: rect)
+    }
+
     /// 声に合わせて口が動くキャラクター。カメラ映像の代わりに出す
-    private func avatar(time: Double, state: RenderState, layout: FrameLayout, over base: CIImage) -> CIImage {
+    private func avatar(time: Double, state: RenderState, layout: FrameLayout, model: CIImage?, over base: CIImage) -> CIImage {
         let settings = state.manifest.avatar
         let unit = layout.unit
         let h = (unit * settings.size).rounded()
-        guard h >= 16 else { return base }
+        guard h.isFinite, h >= 16, h <= 8192 else { return base }
+
+        // 3D モデルは、動きも 3D の側で付けてある。置くだけ
+        if settings.kind == .vrm, let model, let image = placedModel(model, settings: settings, height: h) {
+            let origin = Self.avatarOrigin(settings: settings, size: image.extent.size, unit: unit, canvas: layout.canvas)
+            return image.transformed(by: CGAffineTransform(translationX: origin.x, y: origin.y)).composited(over: base)
+        }
 
         // 速度を変えたクリップは音を消している。口も動かさない
         let voiced = state.timeMap.rate(source: time) == 1
         let track = state.avatar
         let openness = voiced ? track.mouthOpenness(at: time) : 0
-        let mouthOpen = voiced && track.isMouthOpen(at: time)
-        let blink = track.isBlinking(at: time)
 
-        var image: CIImage?
-        if settings.kind == .images {
-            let images = avatarImages(state)
-            if let source = AvatarPose.candidates(mouthOpen: mouthOpen, blink: blink).lazy.compactMap({ images[$0] }).first,
-               source.extent.width > 0, source.extent.height > 0 {
-                let e = source.extent
-                let w = (e.width * h / e.height).rounded()
-                var placed = fit(source, source: e, into: CGRect(x: 0, y: 0, width: w, height: h)).cropped(to: CGRect(x: 0, y: 0, width: w, height: h))
-                if settings.mirrored { placed = mirrored(placed) }
-                image = placed
-            }
+        /// 素材の絵を、決まった高さにして置く
+        func placed(_ source: CIImage) -> CIImage? {
+            let e = source.extent
+            guard e.width > 0, e.height > 0, !e.isInfinite else { return nil }
+            let rect = CGRect(x: 0, y: 0, width: (e.width * h / e.height).rounded(), height: h)
+            let fitted = fit(source, source: e, into: rect).cropped(to: rect)
+            return settings.mirrored ? mirrored(fitted) : fitted
         }
-        // 画像がまだ選ばれていないあいだも、標準キャラクターを出しておく
-        if image == nil {
-            image = glyph.image(height: h, openness: openness, blink: blink, color: settings.color)
+
+        // 素材がまだ選ばれていない（または、この Mac に素材が無い）あいだは、何も出さない
+        var image: CIImage?
+        switch settings.kind {
+        case .character:
+            if var look = state.avatarLook {
+                // 気分に合わせて、目や眉を差し替える（差し替えを設定した気分だけ）
+                if voiced, let kind = track.mood(at: time).dominant, let changed = state.avatarMoodLooks[kind] { look = changed }
+                let talking = voiced && track.isTalking(at: time)
+                image = characterImage(look, mouth: openness, blink: track.blinkAmount(at: time), talking: talking, stamp: settings.stamp ?? 0)
+                    .flatMap(placed)
+            }
+        case .vrm:
+            break
         }
         guard var image else { return base }
         let size = image.extent.size
 
-        // 動き：呼吸でわずかに伸び縮みし、話し始めに 1 回弾む。足もと（下端の中央）は動かさない
-        let amount = min(max(settings.motion, 0), 1)
+        // 動き：呼吸でわずかに伸び縮みし、話しているあいだは左右にゆれ、話し始めに 1 回弾む。
+        // 強く言った所で小さく跳ね、問いかけでかしげ、喜びで弾み、悲しみで沈む。
+        // 足もと（下端の中央）は動かさない。顔のみのときは、絵を動かさない（気分に合わせた目や眉の差し替えだけ）
+        let amount = settings.motionMode == .face ? 0 : min(max(settings.motion, 0), 1)
         var lift: CGFloat = 0
+        var slide: CGFloat = 0
         if amount > 0.001 {
-            let breath = 1 + 0.012 * amount * sin(time * 2 * .pi / 3.4)
+            let cue = voiced ? track.cue(at: time) : .none
+            let mood = cue.mood
+            let energy = 1 + 0.5 * mood.energy
+            let talk = voiced ? track.talkAmount(at: time) : 0
+            var breath = 1 + 0.012 * amount * sin(time * 2 * .pi / 3.4)
+            var sway = 0.022 * amount * talk * energy * sin(time * 2 * .pi / 1.3)
+            // 画面の上で、左右どちらへかしげるか（左右反転していたら逆）
+            let flip: Double = settings.mirrored ? -1 : 1
+            sway += 0.06 * amount * mood.question * flip
+            breath *= 1 + amount * (0.02 * mood.surprise - 0.02 * mood.sorrow + 0.012 * cue.emphasis)
+            if voiced {
+                lift = unit * amount * (0.024 * track.hop(at: time) + 0.01 * cue.emphasis
+                    + 0.014 * mood.joy * talk * abs(sin(time * 2 * .pi / 1.0)))
+            }
+            if settings.motionMode == .camera, let body = state.avatarBody?.pose(at: time) {
+                // カメラ映像の人の動き：体と頭の傾き、左右・上下への動き
+                let follow = min(0.4 + amount, 1.4)
+                let seen = Double(body.torso)
+                let tilt = Double(body.lean) * 0.6 + Double(body.headRoll) * Double(body.head) * 0.4
+                sway = sway * (1 - seen) + tilt * follow * seen * flip
+                slide = size.width * 0.3 * CGFloat(Double(body.shiftX) * follow * seen * flip)
+                lift = lift * (1 - seen) + size.height * 0.08 * CGFloat(Double(body.shiftY) * follow * seen)
+            }
             image = image.transformed(by: CGAffineTransform(translationX: size.width / 2, y: 0)
+                .rotated(by: sway)
                 .scaledBy(x: 1 / breath, y: breath)
                 .translatedBy(x: -size.width / 2, y: 0))
-            if voiced { lift = unit * 0.024 * amount * track.hop(at: time) }
         }
         let origin = Self.avatarOrigin(settings: settings, size: size, unit: unit, canvas: layout.canvas)
-        return image.transformed(by: CGAffineTransform(translationX: origin.x, y: origin.y + lift)).composited(over: base)
+        return image.transformed(by: CGAffineTransform(translationX: origin.x + slide, y: origin.y + lift)).composited(over: base)
     }
 
     /// 画面の隅にマウスの図を置く。押したボタンとホイールの動きを、その図の上で見せる
