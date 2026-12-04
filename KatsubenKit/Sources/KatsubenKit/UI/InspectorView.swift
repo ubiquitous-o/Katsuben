@@ -722,6 +722,20 @@ struct InspectorView: View {
                     Text(L("この Mac 上で動作する AI 音声です。初回にモデル（約 1 GB）をダウンロードします。生成には時間がかかります。", "AI voice that runs on this Mac. The model (about 1 GB) is downloaded on first use. Generation takes some time."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                case .aquestalk:
+                    TextField(
+                        L("プリセット", "Preset"),
+                        text: Binding(
+                            get: { model.manifest.voice.aquestalkPreset ?? "" },
+                            set: { model.manifest.voice.aquestalkPreset = $0.isEmpty ? nil : $0 }
+                        ),
+                        prompt: Text(L("最後に選択したプリセット", "Last Selected Preset"))
+                    )
+                    Text(L("AquesTalkPlayer アプリを別途インストールしておく必要があります（この Mac 上で動作）。声の種類・話速・高さは、AquesTalkPlayer のプリセットで設定します。プリセット名は、AquesTalkPlayer に表示されるとおりに入力します。空欄の場合は、AquesTalkPlayer で最後に選択したプリセットを使用します。", "Requires the AquesTalkPlayer app to be installed separately (runs on this Mac). Voice type, speaking rate, and pitch are set in AquesTalkPlayer presets. Enter the preset name exactly as shown in AquesTalkPlayer. If left empty, the preset last selected in AquesTalkPlayer is used."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Link(L("AquesTalkPlayer の入手先", "Get AquesTalkPlayer"), destination: URL(string: "https://www.a-quest.com/products/aquestalkplayer.html")!)
+                        .font(.caption)
                 }
                 SliderRow(title: L("音量", "Volume"), value: $model.manifest.voice.volume, range: 0...2, format: percent)
                 HStack {

@@ -327,7 +327,7 @@ final class RenderExportTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(ZoomSettings.self, from: JSONSerialization.data(withJSONObject: object)), settings)
     }
 
-    func testVoiceTerms() {
+    func testVoiceTerms() throws {
         XCTAssertEqual(VoicevoxCredit.characterName(fromDisplayName: "ずんだもん（ノーマル）"), "ずんだもん")
         XCTAssertEqual(VoicevoxCredit.characterName(fromDisplayName: "四国めたん"), "四国めたん")
 
@@ -352,6 +352,106 @@ final class RenderExportTests: XCTestCase {
         voice.mode = .character
         voice.clips = [VoiceClip(captionID: UUID(), file: "a.wav", duration: 1, text: "a", signature: voice.signature)]
         XCTAssertTrue(voice.usesCharacterVoice)
+
+        // AquesTalk：クレジット表記は無い。公開の前に、ライセンスの確認が要る
+        voice.engine = .aquestalk
+        XCTAssertNil(voice.terms.credit)
+        XCTAssertEqual(voice.terms.level, .caution)
+        XCTAssertEqual(try? JSONDecoder().decode([VoiceEngineKind].self, from: Data(#"["aquestalk"]"#.utf8)), [.aquestalk])
+        // プリセット名は、前後の空白を除く。空なら指定なし。変えたら、声の作り直しが要る
+        XCTAssertNil(voice.aquestalkPresetName)
+        XCTAssertEqual(voice.signature, "aquestalk:")
+        voice.aquestalkPreset = "   "
+        XCTAssertNil(voice.aquestalkPresetName)
+        voice.aquestalkPreset = " まりさ "
+        XCTAssertEqual(voice.aquestalkPresetName, "まりさ")
+        XCTAssertEqual(voice.signature, "aquestalk:まりさ")
+        // プリセット名の項目が無い、以前のプロジェクトも、作った声ごと読める
+        voice.aquestalkPreset = nil
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(voice)) as? [String: Any])
+        XCTAssertNil(object["aquestalkPreset"])
+        object["engine"] = "voicevox"
+        let loaded = try JSONDecoder().decode(VoiceSettings.self, from: JSONSerialization.data(withJSONObject: object))
+        XCTAssertEqual(loaded.clips, voice.clips)
+    }
+
+    /// AquesTalkPlayer の代わりのプログラムを呼んで、渡す引数と、エラーの扱いを確かめる
+    func testAquesTalkPlayer() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("katsuben-aquestalk-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let sample = dir.appendingPathComponent("sample.wav")
+        try VoiceSynth.writeWAV(samples: [Float](repeating: 0.1, count: 8000), sampleRate: 8000, to: sample)
+        let log = dir.appendingPathComponent("log.txt")
+        let player = dir.appendingPathComponent("AquesTalkPlayer")
+        let script = """
+        #!/bin/sh
+        while [ $# -gt 0 ]; do
+          case "$1" in
+            -F) text="$2"; shift 2;;
+            -P) preset="$2"; shift 2;;
+            -W) out="$2"; shift 2;;
+            *) echo "unknown $1" >> "\(log.path)"; shift;;
+          esac
+        done
+        printf '%s|%s|' "${preset-unset}" "$(cat "$text")" >> "\(log.path)"
+        [ "$preset" = "none" ] && exit 29
+        [ "$preset" = "long" ] && exit 135
+        cp "\(sample.path)" "$out"
+        """
+        try Data(script.utf8).write(to: player)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: player.path)
+        setenv("KATSUBEN_AQUESTALK_PLAYER", player.path, 1)
+        defer { unsetenv("KATSUBEN_AQUESTALK_PLAYER") }
+        XCTAssertEqual(VoiceSynth.aquestalkPlayer()?.path, player.path)
+
+        var voice = VoiceSettings()
+        voice.engine = .aquestalk
+        let out = dir.appendingPathComponent("voice/out.wav")
+
+        // プリセットの指定なし：-P は渡さない。テキストはファイルで渡す（改行は LF、行の前後の空白は除く）
+        var duration = try await VoiceSynth.shared.synthesize(text: "こんにちは\r\n  -P ゆっくり ", settings: voice, to: out) { _ in }
+        XCTAssertEqual(duration, 1, accuracy: 0.01)
+        XCTAssertEqual(try String(contentsOf: log, encoding: .utf8), "unset|こんにちは\n-P ゆっくり|")
+
+        // プリセットの指定あり。前に作った音声ファイルは置き換える
+        try Data().write(to: log)
+        voice.aquestalkPreset = " まりさ "
+        duration = try await VoiceSynth.shared.synthesize(text: "テスト", settings: voice, to: out) { _ in }
+        XCTAssertEqual(duration, 1, accuracy: 0.01)
+        XCTAssertEqual(try String(contentsOf: log, encoding: .utf8), "まりさ|テスト|")
+
+        // AquesTalkPlayer のエラーコードを、原因のわかるエラーにする
+        voice.aquestalkPreset = "none"
+        do {
+            _ = try await VoiceSynth.shared.synthesize(text: "テスト", settings: voice, to: out) { _ in }
+            XCTFail("エラーにならない")
+        } catch VoiceSynthError.aquestalkPresetMissing(let name) {
+            XCTAssertEqual(name, "none")
+        }
+        // 失敗しても、前に作った音声ファイルは残る
+        XCTAssertTrue(FileManager.default.fileExists(atPath: out.path))
+        voice.aquestalkPreset = "long"
+        do {
+            _ = try await VoiceSynth.shared.synthesize(text: "テスト", settings: voice, to: out) { _ in }
+            XCTFail("エラーにならない")
+        } catch VoiceSynthError.aquestalkFailed(let code) {
+            XCTAssertEqual(code, 135)
+        }
+
+        // 終わらないときは止める
+        do {
+            _ = try await VoiceSynth.run(URL(fileURLWithPath: "/bin/sleep"), arguments: ["30"], timeout: 0.3)
+            XCTFail("エラーにならない")
+        } catch VoiceSynthError.aquestalkStopped {}
+
+        // AquesTalkPlayer が入っていない
+        setenv("KATSUBEN_AQUESTALK_PLAYER", dir.appendingPathComponent("missing").path, 1)
+        XCTAssertNil(VoiceSynth.aquestalkPlayer())
+        do {
+            _ = try await VoiceSynth.shared.synthesize(text: "テスト", settings: voice, to: out) { _ in }
+            XCTFail("エラーにならない")
+        } catch VoiceSynthError.aquestalkMissing {}
     }
 
     func testCreditInVideo() {

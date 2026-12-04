@@ -72,6 +72,12 @@ final class UISnapshotTests: XCTestCase {
             .frame(width: 1100, height: 900)
             try snapshot(strip2, size: CGSize(width: 1100, height: 900), to: out.appendingPathComponent("ui-inspector-b-\(language.rawValue).png"))
 
+            // 音声エンジンを AquesTalk にした状態（プリセットの欄と、利用条件の注意が出る）
+            model.manifest.voice.engine = .aquestalk
+            let aquestalk = InspectorView(model: model, tab: .voice).frame(width: 330, height: 900)
+            try snapshot(aquestalk, size: CGSize(width: 330, height: 900), to: out.appendingPathComponent("ui-voice-aquestalk-\(language.rawValue).png"))
+            model.manifest.voice.engine = .voicevox
+
             // アバターを表示した状態（キャラ素材、3D モデル）。素材を選ぶ前の画面も出す
             model.manifest.avatar.enabled = true
             model.manifest.avatar.kind = .character

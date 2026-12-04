@@ -13,6 +13,7 @@
 | Whisper モデル（MIT） | 入らない（初回ダウンロード） | 再配布しないので義務なし。出どころを明記 | 済 |
 | Qwen3-TTS モデル（Apache 2.0） | 入らない（初回ダウンロード） | 同上 | 済。変換版のライセンス表記は未確認 |
 | VOICEVOX | 入らない（別アプリと連携） | 再配布しないので義務なし。使う人にクレジットと規約を伝える | 済（編集画面・書き出し画面に表示） |
+| AquesTalkPlayer（アクエストの公式アプリ） | 入らない（別アプリをコマンド実行で呼ぶ。AquesTalk のライブラリも入れない） | 再配布しないので義務なし。使う人に利用条件（無償は個人の非営利だけ）を伝える。**公開の前にアクエストへ確かめる**（下の項目） | 注意書きは済。確認は未 |
 | VRMKit（MIT） | 入る | 著作権表示と MIT の全文を一緒に届ける | 済（アプリ内に同梱） |
 | サンプルの 3D モデル（VRM1_Constraint_Twist_Sample。VRM Public License 1.0） | 入る | 作者・ライセンス・入手元を示す。ファイルは変更しない。クレジット表記は求められていない | 済（注意書きに記載） |
 | 同梱の体のアニメーション（待機・会話・あいさつ。ファイルを読み込む機能は無い） | 入る（コードで作る。ファイルは無い） | Katsuben のために作成したもの。ほかの配布物のデータを写していない。MIT | 済 |
@@ -26,6 +27,7 @@
   - 配る用のビルドは `Config/Local.xcconfig` が無い状態で作る（あると、その Mac 専用の証明書で署名される）。
   - 未確認の案：配る版も同じ自己署名の証明書で署名し続ければ、使う人の許可が版をまたいで残るかもしれない。試していない。やるなら証明書の秘密鍵を失くさないこと。
 - [ ] **nicotalk への連絡**。キャラ素材スクリプト利用規約（http://www.nicotalk.com/kiyaku.html）は、スクリプトを使わないソフトでも「キャラ素材に関連したソフトである以上、公開の際は必ずご一報下さい」としている。キャラ素材の読み込みを入れた版を公開する前に連絡する。同じ規約は「○○用キャラ素材」という言い方を避け、開発者と対応する版を示すことも求めている（Katsuben は Ver4 相当の構成に対応、と書いてある）。サイトは 2026 年 7 月末での閉鎖を告知していた（2026-12-04 時点で、下の階層のページは読めた）。連絡先が無くなっていた場合の扱いは未定。
+- [ ] **アクエストへの確認**。Katsuben は AquesTalk のライブラリを含まず、公式アプリの AquesTalkPlayer をコマンド実行で呼ぶだけ。AquesTalkPlayer のページは「バッチ処理や外部アプリからの呼び出しも可能」としている。一方、個人利用の規定は「当社製品を使用するアプリやプログラム（ソースコードを含む）」の公開に、開発ライセンスと事前の許諾を求めている。ライブラリを組み込まない Katsuben はこれに当たらない、というのは Katsuben 側の読みで、規定に明記は無い。AquesTalk の音声エンジンを入れた版を公開する前に、問い合わせる（https://www.a-quest.com/support.html）。
 - [ ] **サンプルの 3D モデルを差し替え・追加するとき**：ファイルの中の利用条件（再配布の可否、クレジット表記）を確かめ、`AvatarSample.swift`、注意書き（日英）、README（日英）、`testBundledSamples` を合わせて直す。Seed-san（VirtualCast, Inc.、クレジット表記が必要）は、いちど入れたが 2026-12-04 に外した。入れ直すなら、VirtualCast の wiki で配っている zip は再配布不可なので、vrm-c/vrm-specification のファイルを使う。ニコニ立体ちゃん（AliciaSolid）は再配布の条項が無く、法人利用も除かれているので入れない。
 - [ ] **依存の版を上げたとき**：`ArgmaxOSS-LICENSE.txt` と `ArgmaxOSS-NOTICES.txt` を、新しい版の `LICENSE` と `NOTICES` で置き換える（`build/SourcePackages/checkouts/WhisperKit/` にある）。
 
@@ -42,6 +44,14 @@
 - Katsuben は公開する動画を作るためのアプリなので、公開に使えないおそれのある声は選択肢に置かない。
 
 戻すなら、先に現行の使用許諾の「System Voices」の項を確かめること（https://www.apple.com/legal/sla/）。標準音声が保存された古いプロジェクトは、既定のエンジン（VOICEVOX）で開く。
+
+## AquesTalk を、ライブラリの組み込みではなく AquesTalkPlayer の呼び出しにした理由（2026-12-04）
+
+- ライブラリを組み込んで配るには、開発ライセンス（個人利用は発行手数料 1,980 円）と、配布前のアクエストの許諾が要る。配れるのは無料の単独アプリだけ。
+- ライブラリとライセンスキーは、第三者から見える場所に置けない。公開リポジトリには入れられない。
+- 評価版のライブラリは、ナ行・マ行がすべて「ヌ」になる。評価のほかには使えず、再配布もできない。
+- AquesTalkPlayer（Mac 版、macOS 14 以降）は、引数（`-F` テキストファイル、`-P` プリセット名、`-W` 出力する WAV）を付けて起動すると、画面を出さずに音声ファイルを書く。Katsuben はこれを呼ぶ。実行ファイルの場所は Katsuben が決め、プロジェクトのファイルからは指定できない。
+- 声の一覧を取る方法は、マニュアルに無い。そのため、プリセットは名前の入力にしている。
 
 ### もし将来、VOICEVOX CORE を埋め込むなら
 
@@ -63,6 +73,8 @@
 - ずんだもん・四国めたんほかの音源利用規約：https://zunko.jp/con_ongen_kiyaku.html
 - VOICEVOX ENGINE：https://github.com/VOICEVOX/voicevox_engine
 - Open JTalk：https://open-jtalk.sourceforge.net/
+- AquesTalk のライセンス：https://www.a-quest.com/licence.html 、個人利用：https://www.a-quest.com/licence_free.html 、動画での利用：https://www.a-quest.com/licence_video.html
+- AquesTalkPlayer：https://www.a-quest.com/products/aquestalkplayer.html 、Mac 版マニュアル：https://www.a-quest.com/products/aquestalkplayer_mac_man.html
 - Qwen3-TTS：https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice
 - Argmax OSS：https://github.com/argmaxinc/WhisperKit
 - Whisper：https://github.com/openai/whisper

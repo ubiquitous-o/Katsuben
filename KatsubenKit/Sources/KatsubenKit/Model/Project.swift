@@ -346,12 +346,14 @@ public enum VoiceMode: String, Codable, CaseIterable, Sendable {
 }
 
 public enum VoiceEngineKind: String, Codable, CaseIterable, Sendable {
-    case voicevox, qwen
+    /// 並びは、設定画面のメニューに出す順
+    case qwen, voicevox, aquestalk
 
     public var label: String {
         switch self {
         case .voicevox: L("VOICEVOX（キャラクター）", "VOICEVOX (Character)")
         case .qwen: L("AI 音声（Qwen3-TTS・ローカル）", "AI Voice (Qwen3-TTS, On-Device)")
+        case .aquestalk: "AquesTalk"
         }
     }
 
@@ -387,6 +389,9 @@ public struct VoiceSettings: Codable, Equatable, Sendable {
     public var voicevoxSpeaker: Int = 46
     public var voicevoxSpeakerName: String = "小夜/SAYO（ノーマル）"
     public var qwenSpeaker: String = "ono-anna"
+    /// AquesTalkPlayer のプリセット名。無ければ、AquesTalkPlayer で最後に選んだプリセットで読み上げる。
+    /// 声の種類・話速・高さは、AquesTalkPlayer のプリセットが持っている
+    public var aquestalkPreset: String?
     public var speed: Double = 1.0
     public var volume: Double = 1.0
     public var clips: [VoiceClip] = []
@@ -398,7 +403,14 @@ public struct VoiceSettings: Codable, Equatable, Sendable {
         switch engine {
         case .voicevox: "voicevox:\(voicevoxSpeaker):\(speed)"
         case .qwen: "qwen:\(qwenSpeaker)"
+        case .aquestalk: "aquestalk:\(aquestalkPresetName ?? "")"
         }
+    }
+
+    /// AquesTalkPlayer に渡すプリセット名（前後の空白を除いたもの）。指定が無ければ nil
+    public var aquestalkPresetName: String? {
+        let name = aquestalkPreset?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return name.isEmpty ? nil : name
     }
 }
 

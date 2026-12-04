@@ -75,12 +75,13 @@ By default Katsuben follows the macOS language setting. To change it, choose Kat
 
 ## Character voices and terms of use
 
-There are two voice engines. **Review the terms of the voice you used before publishing a video.**
+There are three voice engines. **Review the terms of the voice you used before publishing a video.**
 
 | Engine | Setup | Conditions for use in videos |
 |---|---|---|
-| VOICEVOX | Install the VOICEVOX app separately and keep it running | **Credit required** (for example `VOICEVOX:ずんだもん`). Conditions and restrictions differ by character |
 | AI Voice (Qwen3-TTS) | None (the model is downloaded on first use) | No credit requirement has been identified. Noting that the voice is AI-generated is recommended |
+| VOICEVOX | Install the VOICEVOX app separately and keep it running | **Credit required** (for example `VOICEVOX:ずんだもん`). Conditions and restrictions differ by character |
+| AquesTalk | Install the AquesTalkPlayer app (Mac version) separately | **Free only for personal, non-commercial use.** Anything else (use by a company, sole proprietor, school, or organization, monetized videos, promotional videos) requires purchasing a use license from AQUEST |
 
 Related features in the app:
 
@@ -95,6 +96,14 @@ See [THIRD_PARTY_NOTICES.en.md](KatsubenKit/Sources/KatsubenKit/Resources/THIRD_
 ### Working with VOICEVOX
 
 Katsuben does not bundle VOICEVOX. When you install and launch [VOICEVOX](https://voicevox.hiroshiba.jp/), Katsuben connects to the instance on the same Mac (`http://127.0.0.1:50021`) to generate speech. Katsuben only connects to VOICEVOX on this Mac, even if a project file points to another server. Caption text is never sent off the Mac.
+
+### Working with AquesTalkPlayer
+
+Katsuben bundles neither the AquesTalk libraries nor AquesTalkPlayer. When you install [AquesTalkPlayer](https://www.a-quest.com/products/aquestalkplayer.html) (Mac version, macOS 14 or later) in the Applications folder, Katsuben runs it from the command line, without showing its window, to generate an audio file for each caption. Caption text is never sent off the Mac.
+
+- Voice type, speaking rate, and pitch are set in AquesTalkPlayer presets. In the Audio tab in Katsuben, enter the name of the preset to use. If left empty, the preset last selected in AquesTalkPlayer is used.
+- If you purchased a use license, set the license key in AquesTalkPlayer (the license settings in its menu). There is no setting for it in Katsuben.
+- For the terms, see the AQUEST pages on [use in videos](https://www.a-quest.com/licence_video.html) and [personal use](https://www.a-quest.com/licence_free.html) (in Japanese).
 
 ## Avatar assets and terms of use
 

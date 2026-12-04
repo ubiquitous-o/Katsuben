@@ -37,6 +37,11 @@ Katsuben は VOICEVOX を同梱していません。利用者が VOICEVOX アプ
 - VOICEVOX：https://voicevox.hiroshiba.jp/
 - 利用規約：https://voicevox.hiroshiba.jp/term/
 
+### AquesTalkPlayer
+Katsuben は AquesTalk のライブラリも AquesTalkPlayer も同梱していません。利用者が AquesTalkPlayer アプリ（株式会社アクエスト）をインストールし、Katsuben は同じ Mac 上の AquesTalkPlayer を、画面を表示しないコマンド実行で呼び出して音声ファイルを受け取ります。AquesTalkPlayer の利用条件には、利用者が AquesTalkPlayer を入手して使用する際に従います。
+
+- AquesTalkPlayer：https://www.a-quest.com/products/aquestalkplayer.html
+
 ## 4. 音声を動画で使用する際の条件
 
 ### VOICEVOX（キャラクター音声）
@@ -65,6 +70,23 @@ Katsuben は VOICEVOX を同梱していません。利用者が VOICEVOX アプ
 - AI 生成音声であることを、動画の説明に記載することを推奨します（Katsuben からの提案であり、規約上の義務ではありません）。
 
 出典：https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice
+
+### AquesTalk（AquesTalkPlayer）
+- **無償で使用できるのは、個人が非営利目的で使用する場合に限られます**（直接・間接を問わず、営利を目的としない場合）。
+- 次のいずれかに当てはまる場合は、アクエストの使用ライセンスの購入が必要です。
+  - 会社・個人事業・学校・団体での使用、またはそれらの依頼で作成する動画
+  - 広告を設定する動画、収益化プログラムに参加する動画、販売する動画
+  - 商品・サービスの宣伝や、収益化している動画・サイトへの誘導を目的とする動画
+- 使用ライセンスは、使用する Mac の台数分が必要です。ライセンスキーは AquesTalkPlayer で設定します。
+- アクエストのページには、動画へのクレジット表記の義務は記載されていませんでした。
+- 生成した音声を、生成 AI などの学習データに使用し、その結果を第三者に配布・公開することは禁止されています。
+
+正確な条件と価格は、アクエストのページで確認してください（2026-12-04 確認）。
+
+出典：
+- 動画での利用 https://www.a-quest.com/licence_video.html
+- 個人利用の規定 https://www.a-quest.com/licence_free.html
+- ライセンス https://www.a-quest.com/licence.html
 
 ## 5. 文字起こし（Whisper）
 生成した字幕にクレジット表記の義務はありません。Whisper のコードとモデルは MIT License です。

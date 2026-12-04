@@ -37,6 +37,11 @@ Katsuben does not bundle VOICEVOX. You install and launch the VOICEVOX app yours
 - VOICEVOX: https://voicevox.hiroshiba.jp/
 - Terms of use: https://voicevox.hiroshiba.jp/term/
 
+### AquesTalkPlayer
+Katsuben bundles neither the AquesTalk libraries nor AquesTalkPlayer. You install the AquesTalkPlayer app (AQUEST Corp.) yourself, and Katsuben runs the AquesTalkPlayer on the same Mac from the command line, without showing its window, and receives an audio file. The AquesTalkPlayer terms apply to you when you obtain and use AquesTalkPlayer.
+
+- AquesTalkPlayer: https://www.a-quest.com/products/aquestalkplayer.html
+
 ## 4. Conditions for using voices in videos
 
 ### VOICEVOX (character voices)
@@ -65,6 +70,23 @@ Sources:
 - Noting in the video description that the voice is AI-generated is recommended (a suggestion from Katsuben, not a requirement of the license).
 
 Source: https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice
+
+### AquesTalk (AquesTalkPlayer)
+- **It is free only for personal, non-commercial use** (no direct or indirect commercial purpose).
+- A use license from AQUEST is required if any of the following applies.
+  - Use by a company, sole proprietor, school, or organization, or a video made at their request
+  - A video with ads enabled, a video in a monetization program, or a video that is sold
+  - A video meant to promote a product or service, or to lead viewers to monetized videos or sites
+- One use license is required for each Mac used. The license key is set in AquesTalkPlayer.
+- The AQUEST pages did not state a requirement to credit the voice in videos.
+- Using generated audio as training data for generative AI and distributing or publishing the result to others is prohibited.
+
+Check the AQUEST pages for the exact conditions and prices (checked on 2026-12-04; the pages are in Japanese).
+
+Sources:
+- Use in videos https://www.a-quest.com/licence_video.html
+- Personal use https://www.a-quest.com/licence_free.html
+- Licenses https://www.a-quest.com/licence.html
 
 ## 5. Transcription (Whisper)
 There is no credit requirement for generated captions. Whisper's code and models are under the MIT License.
