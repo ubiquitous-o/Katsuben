@@ -1,0 +1,92 @@
+# main に入るたびにアプリをビルドする。
+# アプリのバージョン番号（MARKETING_VERSION）のタグ（v0.1.0 など）がまだ無いときだけ、
+# ビルドしたアプリを zip にしてリリースを作る。
+# 次のリリースを出すときは、MARKETING_VERSION を上げて main に入れる。
+name: Build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# 同時に 2 つ走らせない（同じ番号のリリースを二重に作らないため）。
+concurrency:
+  group: build-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    # VRMKit のビルドに Xcode 26 が要る。macos-26 の既定の Xcode を使う。
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Xcode のバージョンを表示
+        run: xcodebuild -version
+
+      # Config/Local.xcconfig が無いので、署名は「その場かぎり」（-）になる。
+      - name: ビルド
+        run: |
+          xcodebuild \
+            -project Katsuben.xcodeproj \
+            -scheme Katsuben \
+            -configuration Release \
+            -derivedDataPath build \
+            -skipMacroValidation \
+            -skipPackagePluginValidation \
+            ARCHS=arm64 \
+            build
+
+      - name: zip にまとめる
+        id: package
+        run: |
+          app=build/Build/Products/Release/Katsuben.app
+          codesign --verify --deep --strict "$app"
+          version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")
+          if ! [[ "$version" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
+            echo "バージョン番号の形式が想定と違う: $version" >&2
+            exit 1
+          fi
+          zip="Katsuben-$version.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$zip"
+          shasum -a 256 "$zip"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "zip=$zip" >> "$GITHUB_OUTPUT"
+
+      # リリースを作らない回でも、ビルドしたものを確認できるように残す。
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Katsuben-${{ steps.package.outputs.version }}-${{ github.sha }}
+          path: ${{ steps.package.outputs.zip }}
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: リリースを作る（この番号のタグがまだ無いときだけ）
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.package.outputs.version }}
+          ZIP: ${{ steps.package.outputs.zip }}
+        run: |
+          tag="v$VERSION"
+          code=0
+          git ls-remote --exit-code --tags origin "refs/tags/$tag" > /dev/null || code=$?
+          if [ "$code" -eq 0 ]; then
+            echo "$tag はすでにある。リリースは作らない。"
+            exit 0
+          fi
+          # 2 は「見つからない」。それ以外は通信などの失敗なので止める。
+          if [ "$code" -ne 2 ]; then
+            echo "タグの確認に失敗した（終了コード $code）" >&2
+            exit 1
+          fi
+          gh release create "$tag" "$ZIP" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Katsuben $VERSION" \
+            --notes "インストールの手順は README を参照してください。 / See the README for installation." \
+            --generate-notes

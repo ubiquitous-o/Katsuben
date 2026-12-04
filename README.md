@@ -14,9 +14,19 @@ macOS 用の画面収録・編集アプリです。収録した映像にズー�
 
 ## インストール
 
-現在、ビルド済みのアプリは配布していません。Xcode（26 以降）を使って、ソースコードからビルドします。
+### ビルド済みのアプリを使用する
 
-このリポジトリを取得し、そのフォルダで次のコマンドを実行します。
+1. [Releases](https://github.com/ubiquitous-o/Katsuben/releases/latest) から `Katsuben-（バージョン）.zip` をダウンロードして展開します。
+2. `Katsuben.app` を「アプリケーション」フォルダに移動します。
+3. `Katsuben.app` を開きます。
+
+ビルド済みのアプリは、Apple の公証を受けていません。そのため、初回は開けないことを示す警告が表示されます。「システム設定」>「プライバシーとセキュリティ」の「セキュリティ」にある「このまま開く」をクリックすると、開けるようになります。
+
+新しいバージョンに置き換えたあとは、画面収録などの許可をもう一度設定する必要があります。スイッチがオンのままでも許可が効かない場合は、「システム設定」>「プライバシーとセキュリティ」の一覧から Katsuben を削除（−）して、もう一度許可してください。
+
+### ソースコードからビルドする
+
+Xcode（26 以降）を使用します。このリポジトリを取得し、そのフォルダで次のコマンドを実行します。
 
 ```bash
 xcodebuild -project Katsuben.xcodeproj -scheme Katsuben -configuration Debug -derivedDataPath build -skipMacroValidation -skipPackagePluginValidation build

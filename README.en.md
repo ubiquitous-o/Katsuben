@@ -14,9 +14,19 @@ A screen recorder and editor for macOS. Katsuben adds zooms, input overlays, a c
 
 ## Installation
 
-A prebuilt app is not distributed at this time. Build Katsuben from source with Xcode (26 or later).
+### Use the prebuilt app
 
-Get this repository and run the following command in its folder.
+1. Download `Katsuben-(version).zip` from [Releases](https://github.com/ubiquitous-o/Katsuben/releases/latest) and unzip it.
+2. Move `Katsuben.app` to the Applications folder.
+3. Open `Katsuben.app`.
+
+The prebuilt app is not notarized by Apple, so a warning that it cannot be opened appears the first time. Click Open Anyway under Security in System Settings > Privacy & Security to allow it.
+
+After you replace the app with a new version, you need to set permissions such as Screen Recording again. If a permission has no effect even though its switch is on, remove (−) Katsuben from the list in System Settings > Privacy & Security and grant the permission again.
+
+### Build from source
+
+Use Xcode (26 or later). Get this repository and run the following command in its folder.
 
 ```bash
 xcodebuild -project Katsuben.xcodeproj -scheme Katsuben -configuration Debug -derivedDataPath build -skipMacroValidation -skipPackagePluginValidation build
