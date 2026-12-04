@@ -214,7 +214,11 @@ struct InspectorView: View {
             if model.hasCamera {
                 Section(L("カメラ映像", "Camera Overlay")) {
                     Toggle(L("カメラ映像を表示", "Show Camera"), isOn: $model.manifest.camera.enabled)
-                    if model.manifest.camera.enabled {
+                    if model.manifest.avatar.enabled {
+                        Text(L("アバターの表示中は、カメラ映像は表示されません。", "The camera is not shown while the avatar is shown."))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else if model.manifest.camera.enabled {
                         Picker(L("形状", "Shape"), selection: $model.manifest.camera.shape) {
                             ForEach(WipeShape.allCases, id: \.self) { Text($0.label).tag($0) }
                         }
@@ -280,10 +284,69 @@ struct InspectorView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            Section(L("アバター", "Avatar")) {
-                Text(L("アバター表示は今後のバージョンで対応予定です。カメラ映像は録画ごとに保存されるため、後から差し替えできます。", "Avatar support is planned for a future version. Camera video is saved with each recording, so it can be replaced later."))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            avatarSection
+        }
+    }
+
+    // MARK: アバター
+
+    private var avatarSection: some View {
+        Section(L("アバター", "Avatar")) {
+            Toggle(L("アバターを表示", "Show Avatar"), isOn: $model.manifest.avatar.enabled)
+            Text(L("カメラ映像の代わりに、音声に合わせて口が動くキャラクターを表示します。カメラ映像のない録画でも使用できます。", "Shows a character whose mouth moves with the audio in place of the camera. Also available for recordings without camera video."))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if model.manifest.avatar.enabled {
+                Picker(L("種類", "Type"), selection: $model.manifest.avatar.kind) {
+                    ForEach(AvatarKind.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                switch model.manifest.avatar.kind {
+                case .builtin:
+                    ColorPicker(L("色", "Color"), selection: $model.manifest.avatar.color.color, supportsOpacity: false)
+                case .images:
+                    ForEach(AvatarPose.allCases, id: \.self) { pose in
+                        LabeledContent(pose.label) {
+                            HStack(spacing: 8) {
+                                if model.manifest.avatar.file(for: pose) == nil {
+                                    Text(L("未選択", "None")).foregroundStyle(.secondary)
+                                } else {
+                                    Button {
+                                        model.clearAvatarImage(pose)
+                                    } label: {
+                                        Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help(L("画像を解除", "Remove Image"))
+                                }
+                                Button(L("画像を選択…", "Choose Image…")) { model.chooseAvatarImage(pose) }
+                                    .controlSize(.small)
+                            }
+                        }
+                    }
+                    Text(L("背景が透明な PNG を推奨します。「通常」以外は省略できます（未選択の状態は、近い状態の画像で代用します）。すべて未選択のあいだは、標準キャラクターを表示します。", "Transparent PNGs are recommended. States other than Idle are optional; a missing state uses the image of the nearest state. While no image is selected, the built-in character is shown."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Toggle(L("左右反転", "Mirror"), isOn: $model.manifest.avatar.mirrored)
+                }
+                Picker(L("位置", "Position"), selection: $model.manifest.avatar.anchor) {
+                    ForEach(OverlayAnchor.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                SliderRow(title: L("高さ", "Height"), value: $model.manifest.avatar.size, range: 0.1...0.9, format: percent)
+                SliderRow(title: L("左右マージン", "Horizontal Margin"), value: $model.manifest.avatar.marginX, range: -0.15...0.3, format: percent)
+                SliderRow(title: L("上下マージン", "Vertical Margin"), value: $model.manifest.avatar.marginY, range: -0.3...0.3, format: percent)
+                SliderRow(title: L("口の感度", "Mouth Sensitivity"), value: $model.manifest.avatar.sensitivity, range: 0...1, format: percent)
+                SliderRow(title: L("動きの大きさ", "Motion"), value: $model.manifest.avatar.motion, range: 0...1, format: percent)
+                if model.isMeasuringVoice {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text(L("音声を解析中…", "Analyzing audio…")).font(.caption).foregroundStyle(.secondary)
+                    }
+                } else if !model.hasVoiceForAvatar {
+                    Text(L("この録画にはマイク音声もキャラクター音声もないため、口は動きません。", "This recording has neither microphone audio nor character voice, so the mouth does not move."))
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
             }
         }
     }

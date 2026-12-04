@@ -518,6 +518,7 @@ public struct ProjectManifest: Codable, Equatable, Sendable {
     public var keys = KeyOverlaySettings()
     public var mouse = MouseOverlaySettings()
     public var camera = CameraSettings()
+    public var avatar = AvatarSettings()
     public var zoom = ZoomSettings()
     public var captions = CaptionSettings()
     public var audio = AudioSettings()
@@ -529,7 +530,7 @@ public struct ProjectManifest: Codable, Equatable, Sendable {
     public init() {}
 
     enum CodingKeys: String, CodingKey {
-        case version, name, createdAt, media, canvas, cursor, keys, mouse, camera, zoom, captions, audio, voice, credit, edits, export
+        case version, name, createdAt, media, canvas, cursor, keys, mouse, camera, avatar, zoom, captions, audio, voice, credit, edits, export
     }
 
     /// 以前の形式にだけあった節
@@ -559,6 +560,7 @@ public struct ProjectManifest: Codable, Equatable, Sendable {
             mouse.enabled = false
         }
         camera = (try? c.decode(CameraSettings.self, forKey: .camera)) ?? .init()
+        avatar = (try? c.decode(AvatarSettings.self, forKey: .avatar)) ?? .init()
         zoom = (try? c.decode(ZoomSettings.self, forKey: .zoom)) ?? .init()
         captions = (try? c.decode(CaptionSettings.self, forKey: .captions)) ?? .init()
         audio = (try? c.decode(AudioSettings.self, forKey: .audio)) ?? .init()

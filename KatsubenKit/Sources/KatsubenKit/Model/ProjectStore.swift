@@ -1,7 +1,7 @@
 import Foundation
 
 /// ディスク上のプロジェクト（`.katsuben` フォルダ）。
-/// 中身: project.json / screen.mov / mic.m4a / camera.mov / events.json / voice/
+/// 中身: project.json / screen.mov / mic.m4a / camera.mov / events.json / voice/ / avatar/
 public struct Project: Sendable {
     public static let fileExtension = "katsuben"
     public static let manifestName = "project.json"
@@ -106,6 +106,8 @@ public enum ProjectStore {
         if !Project.isContained(manifest.media.eventsFile, in: url) { manifest.media.eventsFile = MediaInfo().eventsFile }
         let voiceDirectory = url.appendingPathComponent("voice", isDirectory: true)
         manifest.voice.clips.removeAll { !Project.isContained($0.file, in: voiceDirectory) }
+        let avatarDirectory = Project.avatarDirectory(in: url)
+        manifest.avatar.files = manifest.avatar.files.filter { Project.isContained($0.value, in: avatarDirectory) }
         let eventsURL = url.appendingPathComponent(manifest.media.eventsFile)
         let events = (try? decoder().decode(RecordedEvents.self, from: Data(contentsOf: eventsURL))) ?? RecordedEvents()
         return Project(url: url, manifest: manifest, events: events)

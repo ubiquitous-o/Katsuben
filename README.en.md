@@ -35,6 +35,7 @@ The Japanese README is the source of truth. This file is a translation of it.
 | Zoom | Added automatically where you click and where you point by circling the cursor. Zooms can be added, selected, moved, resized, and deleted in the timeline |
 | Input overlays | Click effect, cursor highlight, keystroke display, and mouse action display (a mouse figure in a corner of the frame indicates left, right, and middle click, double click, and scrolling) |
 | Camera overlay | A shape (circle, rounded, square) or a person cutout with the background removed, processed on the Mac. For shapes, the background behind the person can be replaced with an image and blurred. Position, size, margin, and outline are adjustable |
+| Avatar | Shows a character whose mouth moves with the audio (the recorded microphone or the character voice) in place of the camera. Use the built-in character or one image per state (idle, speaking, blink, blink + speaking). Also available for recordings without camera video. Position, height, margins, mouth sensitivity, and motion are adjustable |
 | Captions | Transcription with Whisper, processed on the Mac. Captions can be added, selected, moved, resized, and deleted in the timeline. Text editing and SRT export |
 | Character voice | Synthesizes speech from the caption text and replaces the recorded audio |
 | Split, delete, speed | Split clips, delete them (leaving a gap), delete gaps (closing them), and set the speed of each clip (×0.5 to ×16; audio is muted unless the speed is ×1) |
@@ -180,7 +181,7 @@ docs/
 ```
 
 - **Icon**: Xcode can use `Design/Katsuben.icon` directly only from Xcode 26. For now, a PNG with the layers flattened is placed in `App/Assets.xcassets/AppIcon.appiconset`. Regenerate the PNGs when the source changes.
-- **Project format**: a `.katsuben` project is a folder containing `project.json`, `screen.mov`, `mic.m4a`, `camera.mov`, `events.json`, and `voice/`.
+- **Project format**: a `.katsuben` project is a folder containing `project.json`, `screen.mov`, `mic.m4a`, `camera.mov`, `events.json`, `voice/`, and `avatar/`.
 - **Projects from other people**: files outside the project folder are never read. Media whose file name contains `../` or links outside the folder is ignored.
 - **Interface strings**: written in code as Japanese and English pairs, `L("日本語", "English")`.
 

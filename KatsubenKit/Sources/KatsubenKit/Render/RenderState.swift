@@ -46,13 +46,27 @@ public struct RenderState: Sendable {
     public var timeMap: TimeMap
     /// ワイプの背景に使う画像の場所。使わないなら nil
     public var backdropURL: URL?
+    /// アバターの口・まばたきの予定表
+    public var avatar: AvatarTrack
+    /// 画像のアバターの場所。使わないなら空
+    public var avatarURLs: [AvatarPose: URL]
 
-    /// directory はプロジェクトのフォルダ。ワイプの背景画像を探すのに使う
-    public init(manifest: ProjectManifest, events: RecordedEvents, directory: URL? = nil) {
+    /// directory はプロジェクトのフォルダ。ワイプの背景画像とアバターの画像を探すのに使う。
+    /// voice は動画で鳴る声の大きさ。アバターの口を動かすのに使う（無ければ口は動かない）
+    public init(manifest: ProjectManifest, events: RecordedEvents, directory: URL? = nil, voice: VoiceLevels? = nil) {
         self.manifest = manifest
         self.events = events
         timeMap = manifest.timeMap
         backdropURL = directory.flatMap { manifest.cameraBackdropURL(in: $0) }
+        if manifest.avatar.enabled {
+            // 音量を 0 にした声では、口を動かさない
+            let audible = (manifest.usesCharacterVoice ? manifest.voice.volume : manifest.audio.micVolume) > 0.001
+            avatar = AvatarTrack(levels: audible ? voice : nil, duration: manifest.media.duration, sensitivity: manifest.avatar.sensitivity)
+            avatarURLs = directory.map { manifest.avatarImageURLs(in: $0) } ?? [:]
+        } else {
+            avatar = .still
+            avatarURLs = [:]
+        }
         zoom = ZoomTimeline(segments: manifest.zoom.segments, transition: manifest.zoom.transition)
         badges = KeyBadge.build(keys: events.keys, mode: manifest.keys.mode)
     }

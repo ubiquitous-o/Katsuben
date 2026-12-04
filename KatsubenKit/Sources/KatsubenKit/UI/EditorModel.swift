@@ -39,6 +39,8 @@ public final class EditorModel: ObservableObject {
     @Published var showExport = false
     /// 切り抜きワイプのために、カメラ映像の人物の範囲を調べている最中か
     @Published var isMeasuringPerson = false
+    /// アバターの口を動かすために、声の大きさを調べている最中か
+    @Published var isMeasuringVoice = false
     /// 取り消し・やり直しのために取っておく、変更前の内容
     @Published private var undoStack: [ProjectManifest] = []
     @Published private var redoStack: [ProjectManifest] = []
@@ -57,6 +59,11 @@ public final class EditorModel: ObservableObject {
     private var personTask: Task<Void, Never>?
     /// この編集のあいだに人物の範囲を調べたか（見つからなくても、勝手に繰り返さない）
     private var personMeasured = false
+    private var voiceTask: Task<Void, Never>?
+    /// 動画で鳴る声の大きさ。アバターの口を動かすのに使う
+    private var voiceLevels: VoiceLevels?
+    /// voiceLevels が、どの声を調べたものか
+    private var voiceKey: String?
     private var refreshScheduled = false
     private var pendingSeek: Double?
     private var isSeeking = false
@@ -108,6 +115,7 @@ public final class EditorModel: ObservableObject {
         await rebuild()
         isReady = true
         measurePersonBox()
+        measureVoice()
         seek(to: 0)
     }
 
@@ -115,6 +123,7 @@ public final class EditorModel: ObservableObject {
         player.pause()
         work?.cancel()
         personTask?.cancel()
+        voiceTask?.cancel()
         rebuildTask?.cancel()
         saveNow()
         if let timeObserver { player.removeTimeObserver(timeObserver) }
@@ -136,11 +145,12 @@ public final class EditorModel: ObservableObject {
     }
 
     private func manifestChanged(from old: ProjectManifest) {
-        let state = RenderState(manifest: manifest, events: events, directory: url)
+        let state = makeState()
         box.state = state
         timeMap = state.timeMap
         recordUndo(old)
         if old.camera.shape != manifest.camera.shape { measurePersonBox() }
+        measureVoice()
         let editsChanged = old.edits != manifest.edits
         if editsChanged, currentTime > duration { currentTime = duration }
         if editsChanged || needsRebuild(old, manifest) {
@@ -195,8 +205,13 @@ public final class EditorModel: ObservableObject {
 
     /// 表示言語が変わったとき、映像の中の文言（マウス操作の表示など）を作り直す
     func refreshLabels() {
-        box.state = RenderState(manifest: manifest, events: events, directory: url)
+        box.state = makeState()
         refreshFrame()
+    }
+
+    /// いまの内容で、1 フレームを描くのに必要な情報をまとめる
+    private func makeState() -> RenderState {
+        RenderState(manifest: manifest, events: events, directory: url, voice: voiceLevels)
     }
 
     /// 止まっているときに、今のフレームを描き直させる
@@ -369,6 +384,91 @@ public final class EditorModel: ObservableObject {
         camera.backdropFile = name
         camera.backdropStamp = Date().timeIntervalSinceReferenceDate
         manifest.camera = camera
+    }
+
+    // MARK: - アバター
+
+    /// 口を動かせる声（マイクの収録、またはキャラクター音声）があるか
+    var hasVoiceForAvatar: Bool { VoiceLevels.key(for: manifest) != nil }
+
+    /// アバターの口を動かすために、動画で鳴る声の大きさを調べる。
+    /// アバターを出していて、まだ調べていない声のときだけ動く
+    private func measureVoice() {
+        guard manifest.avatar.enabled else { return }
+        let key = VoiceLevels.key(for: manifest)
+        guard key != voiceKey else { return }
+        voiceKey = key
+        voiceTask?.cancel()
+        voiceTask = nil
+        guard key != nil else {
+            isMeasuringVoice = false
+            if voiceLevels != nil {
+                voiceLevels = nil
+                box.state = makeState()
+                refreshFrame()
+            }
+            return
+        }
+        isMeasuringVoice = true
+        let project = project
+        voiceTask = Task { [weak self] in
+            let levels = await VoiceLevels.load(project: project)
+            // 待っているあいだに声が変わっていたら、古い結果は使わない
+            guard let self, !Task.isCancelled, self.voiceKey == key else { return }
+            self.voiceTask = nil
+            self.isMeasuringVoice = false
+            self.voiceLevels = levels
+            self.box.state = self.makeState()
+            self.refreshFrame()
+        }
+    }
+
+    /// 画像のアバターの、状態 1 つぶんの画像を選ぶ。選んだ画像は、縮めてプロジェクトのフォルダにコピーする
+    func chooseAvatarImage(_ pose: AvatarPose) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = false
+        panel.message = L("アバターの「\(pose.label)」に使用する画像を選択してください。", "Choose the image to use for the avatar’s “\(pose.label)” state.")
+        guard panel.runModal() == .OK, let source = panel.url else { return }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 2048,
+        ]
+        guard let input = CGImageSourceCreateWithURL(source as CFURL, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(input, 0, options as CFDictionary)
+        else {
+            notice = L("画像を読み込めませんでした。", "Could not read the image.")
+            return
+        }
+        // 透明な部分を残すため、PNG で保存する
+        let folder = project.avatarDirectory
+        guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil,
+              let output = CGImageDestinationCreateWithURL(folder.appendingPathComponent(pose.fileName) as CFURL, UTType.png.identifier as CFString, 1, nil)
+        else {
+            notice = L("画像を保存できませんでした。", "Could not save the image.")
+            return
+        }
+        CGImageDestinationAddImage(output, image, nil)
+        guard CGImageDestinationFinalize(output) else {
+            notice = L("画像を保存できませんでした。", "Could not save the image.")
+            return
+        }
+        beginUndoStep()
+        var avatar = manifest.avatar
+        avatar.kind = .images
+        avatar.files[pose.rawValue] = pose.fileName
+        avatar.stamp = Date().timeIntervalSinceReferenceDate
+        manifest.avatar = avatar
+    }
+
+    /// 画像のアバターの、状態 1 つぶんの画像を外す（ファイルは残す。取り消しで戻せる）
+    func clearAvatarImage(_ pose: AvatarPose) {
+        beginUndoStep()
+        var avatar = manifest.avatar
+        avatar.files[pose.rawValue] = nil
+        avatar.stamp = Date().timeIntervalSinceReferenceDate
+        manifest.avatar = avatar
     }
 
     // MARK: - 選択

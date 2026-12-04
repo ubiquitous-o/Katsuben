@@ -16,6 +16,7 @@ extension RGBA {
 final class FrameRenderer {
     private let text = TextRasterizer()
     private let mouse = MouseGlyph()
+    private let glyph = AvatarGlyph()
 
     func render(screen: CIImage?, camera: CIImage?, time: Double, state: RenderState, canvas: CGSize) -> CIImage {
         let m = state.manifest
@@ -70,8 +71,10 @@ final class FrameRenderer {
             ])
         }
 
-        // カメラのワイプ
-        if m.camera.enabled, let camera {
+        // アバター、またはカメラのワイプ。アバターを出すあいだは、カメラ映像は出さない
+        if m.avatar.enabled {
+            output = avatar(time: time, state: state, layout: layout, over: output)
+        } else if m.camera.enabled, let camera {
             output = wipe(camera, settings: m.camera, state: state, layout: layout, over: output)
         }
 
@@ -407,6 +410,93 @@ final class FrameRenderer {
             kCIInputBackgroundImageKey: out,
             kCIInputMaskImageKey: mask,
         ])
+    }
+
+    // MARK: - アバター
+
+    /// 画像のアバター。同じ画像を毎フレーム読み直さないように、持っておく
+    private var avatarCache: (stamp: Double, urls: [AvatarPose: URL], images: [AvatarPose: CIImage])?
+
+    private func avatarImages(_ state: RenderState) -> [AvatarPose: CIImage] {
+        let stamp = state.manifest.avatar.stamp ?? 0
+        if let cache = avatarCache, cache.stamp == stamp, cache.urls == state.avatarURLs { return cache.images }
+        var images: [AvatarPose: CIImage] = [:]
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 2048,
+        ]
+        for (pose, url) in state.avatarURLs {
+            if let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+               let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
+                images[pose] = CIImage(cgImage: cg)
+            }
+        }
+        avatarCache = (stamp, state.avatarURLs, images)
+        return images
+    }
+
+    /// アバターを置く場所（動きを付ける前）。size は絵の大きさ
+    static func avatarOrigin(settings: AvatarSettings, size: CGSize, unit: CGFloat, canvas: CGSize) -> CGPoint {
+        let mx = unit * settings.marginX
+        let my = unit * settings.marginY
+        let x: CGFloat
+        if settings.anchor.isLeft {
+            x = mx
+        } else if settings.anchor.isRight {
+            x = canvas.width - mx - size.width
+        } else {
+            x = (canvas.width - size.width) / 2
+        }
+        let y = settings.anchor.isTop ? canvas.height - my - size.height : my
+        return CGPoint(x: x.rounded(), y: y.rounded())
+    }
+
+    /// 声に合わせて口が動くキャラクター。カメラ映像の代わりに出す
+    private func avatar(time: Double, state: RenderState, layout: FrameLayout, over base: CIImage) -> CIImage {
+        let settings = state.manifest.avatar
+        let unit = layout.unit
+        let h = (unit * settings.size).rounded()
+        guard h >= 16 else { return base }
+
+        // 速度を変えたクリップは音を消している。口も動かさない
+        let voiced = state.timeMap.rate(source: time) == 1
+        let track = state.avatar
+        let openness = voiced ? track.mouthOpenness(at: time) : 0
+        let mouthOpen = voiced && track.isMouthOpen(at: time)
+        let blink = track.isBlinking(at: time)
+
+        var image: CIImage?
+        if settings.kind == .images {
+            let images = avatarImages(state)
+            if let source = AvatarPose.candidates(mouthOpen: mouthOpen, blink: blink).lazy.compactMap({ images[$0] }).first,
+               source.extent.width > 0, source.extent.height > 0 {
+                let e = source.extent
+                let w = (e.width * h / e.height).rounded()
+                var placed = fit(source, source: e, into: CGRect(x: 0, y: 0, width: w, height: h)).cropped(to: CGRect(x: 0, y: 0, width: w, height: h))
+                if settings.mirrored { placed = mirrored(placed) }
+                image = placed
+            }
+        }
+        // 画像がまだ選ばれていないあいだも、標準キャラクターを出しておく
+        if image == nil {
+            image = glyph.image(height: h, openness: openness, blink: blink, color: settings.color)
+        }
+        guard var image else { return base }
+        let size = image.extent.size
+
+        // 動き：呼吸でわずかに伸び縮みし、話し始めに 1 回弾む。足もと（下端の中央）は動かさない
+        let amount = min(max(settings.motion, 0), 1)
+        var lift: CGFloat = 0
+        if amount > 0.001 {
+            let breath = 1 + 0.012 * amount * sin(time * 2 * .pi / 3.4)
+            image = image.transformed(by: CGAffineTransform(translationX: size.width / 2, y: 0)
+                .scaledBy(x: 1 / breath, y: breath)
+                .translatedBy(x: -size.width / 2, y: 0))
+            if voiced { lift = unit * 0.024 * amount * track.hop(at: time) }
+        }
+        let origin = Self.avatarOrigin(settings: settings, size: size, unit: unit, canvas: layout.canvas)
+        return image.transformed(by: CGAffineTransform(translationX: origin.x, y: origin.y + lift)).composited(over: base)
     }
 
     /// 画面の隅にマウスの図を置く。押したボタンとホイールの動きを、その図の上で見せる

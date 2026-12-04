@@ -25,7 +25,9 @@ public final class Exporter: @unchecked Sendable {
         let manifest = project.manifest
         let settings = manifest.export
         let canvas = manifest.canvasSize()
-        let box = RenderStateBox(RenderState(manifest: manifest, events: project.events, directory: project.url))
+        // アバターの口は、声の大きさで動かす。先に調べておく
+        let voice = manifest.avatar.enabled ? await VoiceLevels.load(project: project) : nil
+        let box = RenderStateBox(RenderState(manifest: manifest, events: project.events, directory: project.url, voice: voice))
         // トリム・カット・早送りは、合成の時間軸に反映済み。先頭から最後まで読む
         let built = try await CompositionBuilder.build(project: project, box: box, canvas: canvas, fps: settings.fps)
 

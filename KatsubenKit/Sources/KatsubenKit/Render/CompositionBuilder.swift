@@ -72,7 +72,7 @@ public enum CompositionBuilder {
             try place(source, range: CMTimeRange(start: sourceStart, duration: length), on: track, at: at, trackEnd: .zero)
         }
 
-        let useCharacterVoice = manifest.voice.mode == .character && !manifest.voice.clips.isEmpty
+        let useCharacterVoice = manifest.usesCharacterVoice
 
         // トラックは親のアセットを保持しない。挿入が終わるまでここで生かしておく
         var openAssets: [AVURLAsset] = []

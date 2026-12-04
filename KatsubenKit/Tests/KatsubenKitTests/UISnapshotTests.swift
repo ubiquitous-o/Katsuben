@@ -71,6 +71,15 @@ final class UISnapshotTests: XCTestCase {
             }
             .frame(width: 1100, height: 900)
             try snapshot(strip2, size: CGSize(width: 1100, height: 900), to: out.appendingPathComponent("ui-inspector-b-\(language.rawValue).png"))
+
+            // アバターを表示した状態（標準キャラクターと、画像）
+            model.manifest.avatar.enabled = true
+            let builtin = InspectorView(model: model, tab: .camera).frame(width: 330)
+            try snapshot(builtin.frame(height: 900), size: CGSize(width: 330, height: 900), to: out.appendingPathComponent("ui-avatar-builtin-\(language.rawValue).png"))
+            model.manifest.avatar.kind = .images
+            model.manifest.avatar.files = ["idle": "idle.png"]
+            let images = InspectorView(model: model, tab: .camera).frame(width: 330)
+            try snapshot(images.frame(height: 900), size: CGSize(width: 330, height: 900), to: out.appendingPathComponent("ui-avatar-images-\(language.rawValue).png"))
         }
     }
 
