@@ -10,6 +10,10 @@
 
 A screen recorder and editor for macOS. Katsuben adds zooms, input overlays, a camera overlay, an avatar, captions, and character voices to your recording, and exports the result as MP4.
 
+<p align="center">
+  <img src="docs/demo.gif" width="640" alt="A video recorded and edited with Katsuben">
+</p>
+
 - Requirements: macOS 15 or later, Apple Silicon
 
 ## Installation

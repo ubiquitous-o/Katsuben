@@ -10,6 +10,10 @@
 
 macOS 用の画面収録・編集アプリです。収録した映像にズーム、入力表示、カメラ映像、アバター、字幕、キャラクター音声を追加し、MP4 として書き出します。
 
+<p align="center">
+  <img src="docs/demo.gif" width="640" alt="Katsuben で収録・編集した動画の例">
+</p>
+
 - 動作環境：macOS 15 以降、Apple Silicon
 
 ## インストール
