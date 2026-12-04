@@ -577,13 +577,6 @@ public final class EditorModel: ObservableObject {
         useAvatarModel(at: source)
     }
 
-    /// モデル置き場を Finder で開く。モデルの削除は、利用者が Finder で行う
-    func revealAvatarModels() {
-        let folder = AvatarModelLibrary.directory
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        NSWorkspace.shared.open(folder)
-    }
-
     /// source の 3D モデルを、プロジェクトのフォルダにコピーして使う
     private func useAvatarModel(at source: URL) {
         let folder = project.avatarDirectory

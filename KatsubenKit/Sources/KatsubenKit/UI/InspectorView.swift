@@ -325,7 +325,6 @@ struct InspectorView: View {
                                         ForEach(model.avatarModelNames, id: \.self) { name in
                                             Button(name) { model.useAvatarModel(named: name) }
                                         }
-                                        Button(L("Finder に表示", "Show in Finder")) { model.revealAvatarModels() }
                                     }
                                 }
                                 if !AvatarSample.available.isEmpty {
