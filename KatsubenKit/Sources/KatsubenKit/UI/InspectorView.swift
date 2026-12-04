@@ -109,13 +109,21 @@ struct InspectorView: View {
             if let index = model.selectedZoomIndex {
                 Section(L("選択中のズーム", "Selected Zoom")) {
                     SliderRow(title: L("倍率", "Scale"), value: $model.manifest.zoom.segments[index].scale, range: 1.1...5) { String(format: "×%.1f", $0) }
-                    SliderRow(title: L("中心 X", "Center X"), value: $model.manifest.zoom.segments[index].centerX, range: 0...1, format: percent)
-                    SliderRow(title: L("中心 Y", "Center Y"), value: $model.manifest.zoom.segments[index].centerY, range: 0...1, format: percent)
+                    Toggle(L("カーソルに追従", "Follow Cursor"), isOn: Binding(
+                        get: { model.manifest.zoom.segments[index].follow },
+                        set: { model.setZoomFollow($0) }
+                    ))
+                    if !model.manifest.zoom.segments[index].follow {
+                        SliderRow(title: L("中心 X", "Center X"), value: $model.manifest.zoom.segments[index].centerX, range: 0...1, format: percent)
+                        SliderRow(title: L("中心 Y", "Center Y"), value: $model.manifest.zoom.segments[index].centerY, range: 0...1, format: percent)
+                    }
                     LabeledContent(L("範囲", "Range")) {
                         Text("\(timecode(model.timeMap.output(source: model.manifest.zoom.segments[index].start))) – \(timecode(model.timeMap.output(source: model.manifest.zoom.segments[index].end)))")
                             .monospacedDigit()
                     }
-                    Text(L("プレビューをクリックして中心を指定します。範囲は、タイムラインでブロックの両端をドラッグして変更します。", "Click the preview to set the center. To change the range, drag either edge of the block in the timeline."))
+                    Text(model.manifest.zoom.segments[index].follow
+                        ? L("ズーム中、表示範囲がカーソルの動きに追従します。プレビューをクリックすると、追従をやめて、その位置を中心に固定します。範囲は、タイムラインでブロックの両端をドラッグして変更します。", "While zoomed, the view follows the cursor. Click the preview to stop following and fix the center at that position. To change the range, drag either edge of the block in the timeline.")
+                        : L("プレビューをクリックして中心を指定します。範囲は、タイムラインでブロックの両端をドラッグして変更します。", "Click the preview to set the center. To change the range, drag either edge of the block in the timeline."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Button(L("ズームを削除", "Delete Zoom"), role: .destructive) { model.deleteSelectedZoom() }

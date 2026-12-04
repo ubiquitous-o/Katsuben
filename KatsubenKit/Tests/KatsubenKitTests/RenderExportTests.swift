@@ -206,6 +206,81 @@ final class RenderExportTests: XCTestCase {
         XCTAssertEqual(crop.width, 0.5, accuracy: 1e-9)
     }
 
+    /// 追従するズームは、カーソルが動いた先を映す。固定のズームは動かない
+    func testZoomFollowsCursor() throws {
+        /// 3 秒まで (0.3, 0.3)、4 秒までに (0.8, 0.7) へ動いて、そこに留まる
+        func cursor(_ t: Double) -> CGPoint {
+            let f = min(max(t - 3, 0), 1)
+            return CGPoint(x: 0.3 + 0.5 * f, y: 0.3 + 0.4 * f)
+        }
+        let mouse = (0...600).map { k -> MouseSample in
+            let p = cursor(Double(k) / 60)
+            return MouseSample(t: Double(k) / 60, x: p.x, y: p.y)
+        }
+        /// 映す範囲の半分と、遊び
+        let half = 0.25, zone = 0.25 * FollowTrack.slack
+
+        // 追従：寄る先は、寄り終えるときのカーソルの位置（保存されている中心ではない）
+        let follow = ZoomSegment(start: 1, end: 8, scale: 2, centerX: 0.9, centerY: 0.9, auto: false)
+        XCTAssertTrue(follow.follow)
+        var timeline = ZoomTimeline(segments: [follow], transition: 0.5, mouse: mouse)
+        XCTAssertEqual(timeline.state(at: 2).center.x, 0.3, accuracy: 1e-3)
+        XCTAssertEqual(timeline.state(at: 2).center.y, 0.3, accuracy: 1e-3)
+        // 動いたあとは、カーソルが遊びの中に収まるところまで動いている。行きすぎない
+        let after = timeline.state(at: 7)
+        XCTAssertEqual(after.center.x, 0.8 - zone, accuracy: 1e-3)
+        XCTAssertEqual(after.center.y, 0.7 - zone, accuracy: 1e-3)
+        // 動いている最中も、カーソルは映っている。中心は急に飛ばない
+        var previous = timeline.state(at: 1).center
+        for k in 0...420 {
+            let t = 1 + Double(k) / 60
+            let state = timeline.state(at: t)
+            if state.scale == 2 {
+                XCTAssertTrue(state.cropRect.insetBy(dx: -1e-9, dy: -1e-9).contains(cursor(t)), "t=\(t)")
+            }
+            XCTAssertLessThan(hypot(state.center.x - previous.x, state.center.y - previous.y), 0.012, "t=\(t)")
+            previous = state.center
+        }
+
+        // 遊びの中の小さな動きでは、動かさない
+        let small = (0...600).map { k -> MouseSample in
+            let t = Double(k) / 60
+            return MouseSample(t: t, x: 0.5 + 0.08 * sin(t * 7), y: 0.5 + 0.08 * cos(t * 5))
+        }
+        timeline = ZoomTimeline(segments: [ZoomSegment(start: 1, end: 8, scale: 2, centerX: 0.5, centerY: 0.5, auto: true)], transition: 0.5, mouse: small)
+        for t in stride(from: 1.0, through: 8.0, by: 0.25) {
+            XCTAssertEqual(timeline.state(at: t).center.x, 0.5, accuracy: 1e-9)
+            XCTAssertEqual(timeline.state(at: t).center.y, 0.5, accuracy: 1e-9)
+        }
+
+        // 自動ズームは、きっかけの位置（保存されている中心）に寄ってから追う
+        timeline = ZoomTimeline(segments: [ZoomSegment(start: 1, end: 8, scale: 2, centerX: 0.4, centerY: 0.35, auto: true)], transition: 0.5, mouse: mouse)
+        XCTAssertEqual(timeline.state(at: 2).center.x, 0.4, accuracy: 1e-3)
+        XCTAssertEqual(timeline.state(at: 2).center.y, 0.35, accuracy: 1e-3)
+        XCTAssertEqual(timeline.state(at: 7).center.x, 0.8 - zone, accuracy: 1e-3)
+
+        // 区間を後ろへ動かすと、寄る先もそのときのカーソルの位置に変わる。
+        // 中心は、映す範囲が録画対象からはみ出さないところ（1 - half）で止まる
+        timeline = ZoomTimeline(segments: [ZoomSegment(start: 4.5, end: 8, scale: 2, centerX: 0.1, centerY: 0.1, auto: false)], transition: 0.5, mouse: mouse)
+        XCTAssertEqual(timeline.state(at: 6).center.x, 1 - half, accuracy: 1e-6)
+        XCTAssertEqual(timeline.state(at: 6).cropRect.maxX, 1, accuracy: 1e-6)
+        XCTAssertEqual(timeline.state(at: 6).center.y, 0.7, accuracy: 1e-6)
+
+        // 固定：カーソルが動いても、保存されている中心のまま
+        let fixed = ZoomSegment(start: 1, end: 8, scale: 2, centerX: 0.4, centerY: 0.6, auto: false, follow: false)
+        timeline = ZoomTimeline(segments: [fixed], transition: 0.5, mouse: mouse)
+        XCTAssertEqual(timeline.state(at: 2).center, CGPoint(x: 0.4, y: 0.6))
+        XCTAssertEqual(timeline.state(at: 7).center, CGPoint(x: 0.4, y: 0.6))
+        // カーソルの記録が無いときも、保存されている中心のまま
+        XCTAssertEqual(ZoomTimeline(segments: [follow], transition: 0.5).state(at: 7).center, CGPoint(x: 0.9, y: 0.9))
+
+        // 保存と読み込み。follow が無い以前のプロジェクトは、追従するものとして読む
+        XCTAssertEqual(try JSONDecoder().decode(ZoomSegment.self, from: JSONEncoder().encode(fixed)), fixed)
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(fixed)) as? [String: Any])
+        object["follow"] = nil
+        XCTAssertTrue(try JSONDecoder().decode(ZoomSegment.self, from: JSONSerialization.data(withJSONObject: object)).follow)
+    }
+
     /// 実際の録画で、自動ズームの出方を書き出す。KATSUBEN_TEST_PROJECT にプロジェクトのパスを入れたときだけ動く
     func testAutoZoomOnRealProject() throws {
         guard let path = ProcessInfo.processInfo.environment["KATSUBEN_TEST_PROJECT"] else {
@@ -227,6 +302,36 @@ final class RenderExportTests: XCTestCase {
         let steps = Int(duration * 10)
         let zoomed = (0..<max(1, steps)).filter { timeline.state(at: Double($0) / 10).scale > 1.01 }.count
         print(String(format: "ZOOM 寄っている時間 %.0f%%、区間 %d", 100 * Double(zoomed) / Double(max(1, steps)), segments.count))
+
+        // 保存されているズーム（手で作ったもの、伸ばしたものを含む）で、カーソルへの追従の出方を見る
+        let saved = project.manifest.zoom.segments
+        let fixed = ZoomTimeline(segments: saved, transition: project.manifest.zoom.transition)
+        let followed = ZoomTimeline(segments: saved, transition: project.manifest.zoom.transition, mouse: events.mouse)
+        for s in saved.sorted(by: { $0.start < $1.start }) {
+            var total = 0, visibleFixed = 0, visibleFollowed = 0, moving = 0
+            var travel = 0.0, fastest = 0.0
+            var previous: CGPoint?
+            for t in stride(from: s.start, through: s.end, by: 1.0 / 60) {
+                guard let p = events.cursorPosition(at: t), p.x >= 0, p.x <= 1, p.y >= 0, p.y <= 1 else { continue }
+                total += 1
+                if fixed.state(at: t).cropRect.contains(p) { visibleFixed += 1 }
+                let state = followed.state(at: t)
+                if state.cropRect.contains(p) { visibleFollowed += 1 }
+                if let previous {
+                    let d = hypot(state.center.x - previous.x, state.center.y - previous.y)
+                    travel += d
+                    fastest = max(fastest, d * 60)
+                    if d * 60 > 0.01 { moving += 1 }
+                }
+                previous = state.center
+            }
+            print(String(
+                format: "ZOOM 追従 %.2f〜%.2f %@ カーソルが映る 固定 %.0f%% → 追従 %.0f%%、中心の移動 %.2f、最速 %.2f/秒、動いている時間 %.0f%%",
+                s.start, s.end, s.auto ? "自動" : "手動",
+                100 * Double(visibleFixed) / Double(max(1, total)), 100 * Double(visibleFollowed) / Double(max(1, total)),
+                travel, fastest, 100 * Double(moving) / Double(max(1, total))
+            ))
+        }
     }
 
     func testAutoZoom() throws {

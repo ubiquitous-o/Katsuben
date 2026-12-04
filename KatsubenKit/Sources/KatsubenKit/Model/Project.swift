@@ -255,14 +255,35 @@ public struct ZoomSegment: Codable, Equatable, Identifiable, Sendable {
     public var centerY: Double
     /// 自動生成されたズームか
     public var auto: Bool
+    /// ズーム中、映す範囲をカーソルの動きに追従させるか。
+    /// false のときは、中心（centerX・centerY）に固定する
+    public var follow: Bool
 
-    public init(start: Double, end: Double, scale: Double, centerX: Double, centerY: Double, auto: Bool) {
+    public init(start: Double, end: Double, scale: Double, centerX: Double, centerY: Double, auto: Bool, follow: Bool = true) {
         self.start = start
         self.end = end
         self.scale = scale
         self.centerX = centerX
         self.centerY = centerY
         self.auto = auto
+        self.follow = follow
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, start, end, scale, centerX, centerY, auto, follow
+    }
+
+    /// follow が無い（以前の）プロジェクトは、追従するものとして読む
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        start = try c.decode(Double.self, forKey: .start)
+        end = try c.decode(Double.self, forKey: .end)
+        scale = try c.decode(Double.self, forKey: .scale)
+        centerX = try c.decode(Double.self, forKey: .centerX)
+        centerY = try c.decode(Double.self, forKey: .centerY)
+        auto = try c.decode(Bool.self, forKey: .auto)
+        follow = try c.decodeIfPresent(Bool.self, forKey: .follow) ?? true
     }
 }
 

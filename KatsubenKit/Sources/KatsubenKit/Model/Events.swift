@@ -31,17 +31,24 @@ public struct RecordedEvents: Codable, Equatable, Sendable {
 
     /// 時刻 t のカーソル位置（サンプル間は線形補間）。サンプルが無ければ nil。
     public func cursorPosition(at t: Double) -> CGPoint? {
-        guard !mouse.isEmpty else { return nil }
+        mouse.position(at: t)
+    }
+}
+
+extension Array where Element == MouseSample {
+    /// 時刻 t のカーソル位置（サンプル間は線形補間）。サンプルが無ければ nil。時刻順に並んでいること
+    public func position(at t: Double) -> CGPoint? {
+        guard !isEmpty else { return nil }
         var lo = 0
-        var hi = mouse.count - 1
-        if t <= mouse[lo].t { return CGPoint(x: mouse[lo].x, y: mouse[lo].y) }
-        if t >= mouse[hi].t { return CGPoint(x: mouse[hi].x, y: mouse[hi].y) }
+        var hi = count - 1
+        if t <= self[lo].t { return CGPoint(x: self[lo].x, y: self[lo].y) }
+        if t >= self[hi].t { return CGPoint(x: self[hi].x, y: self[hi].y) }
         while hi - lo > 1 {
             let mid = (lo + hi) / 2
-            if mouse[mid].t <= t { lo = mid } else { hi = mid }
+            if self[mid].t <= t { lo = mid } else { hi = mid }
         }
-        let a = mouse[lo]
-        let b = mouse[hi]
+        let a = self[lo]
+        let b = self[hi]
         let span = b.t - a.t
         // 間が空いているときはカーソルが止まっていた、とみなす
         if span > 0.25 { return CGPoint(x: a.x, y: a.y) }

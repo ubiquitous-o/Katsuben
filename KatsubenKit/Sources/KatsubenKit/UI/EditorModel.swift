@@ -896,7 +896,8 @@ public final class EditorModel: ObservableObject {
         selectedZoomID = nil
     }
 
-    /// プレビュー上の位置（左上原点・0...1）を、選択中のズームの中心にする
+    /// プレビュー上の位置（左上原点・0...1）を、選択中のズームの中心にする。
+    /// 位置を指定したので、カーソルへの追従はやめて、そこに固定する
     func setZoomCenter(previewFraction p: CGPoint) {
         guard let index = selectedZoomIndex else { return }
         let layout = FrameLayout(canvas: previewCanvas, source: manifest.media.size, settings: manifest.canvas)
@@ -905,6 +906,23 @@ public final class EditorModel: ObservableObject {
         manifest.zoom.segments[index].centerX = min(max(source.x, 0), 1)
         manifest.zoom.segments[index].centerY = min(max(source.y, 0), 1)
         manifest.zoom.segments[index].auto = false
+        manifest.zoom.segments[index].follow = false
+    }
+
+    /// 選択中のズームの、カーソルへの追従を切り替える。
+    /// 追従をやめるときは、いま映している位置を中心にして、表示が飛ばないようにする
+    func setZoomFollow(_ follow: Bool) {
+        guard let index = selectedZoomIndex, manifest.zoom.segments[index].follow != follow else { return }
+        var segment = manifest.zoom.segments[index]
+        if !follow {
+            let time = min(max(sourceTime, segment.start), segment.end)
+            let rect = ZoomState(scale: segment.scale, center: box.state.zoom.state(at: time).center).cropRect
+            segment.centerX = rect.midX
+            segment.centerY = rect.midY
+        }
+        segment.follow = follow
+        beginUndoStep()
+        manifest.zoom.segments[index] = segment
     }
 
     // MARK: - 字幕

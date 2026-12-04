@@ -99,7 +99,7 @@ public struct RenderState: Sendable {
             avatarLook = nil
             avatarModel = nil
         }
-        zoom = ZoomTimeline(segments: manifest.zoom.segments, transition: manifest.zoom.transition)
+        zoom = ZoomTimeline(segments: manifest.zoom.segments, transition: manifest.zoom.transition, mouse: events.mouse)
         badges = KeyBadge.build(keys: events.keys, mode: manifest.keys.mode)
     }
 }

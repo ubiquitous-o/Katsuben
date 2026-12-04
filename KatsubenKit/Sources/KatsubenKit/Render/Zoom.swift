@@ -21,10 +21,24 @@ public struct ZoomState: Equatable, Sendable {
 public struct ZoomTimeline: Sendable {
     public let segments: [ZoomSegment]
     public let transition: Double
+    /// カーソルに追従する区間の、中心の軌道（segments と同じ並び）。追従しない区間は nil
+    private let tracks: [FollowTrack?]
 
-    public init(segments: [ZoomSegment], transition: Double) {
-        self.segments = segments.filter { $0.end > $0.start }.sorted { $0.start < $1.start }
-        self.transition = max(0.05, transition)
+    /// mouse を渡すと、追従する区間（follow）は、映す範囲がカーソルの動きを追う。
+    /// 渡さないとき、カーソルの記録が無いときは、どの区間も中心に固定する
+    public init(segments: [ZoomSegment], transition: Double, mouse: [MouseSample] = []) {
+        let sorted = segments.filter { $0.end > $0.start }.sorted { $0.start < $1.start }
+        let transition = max(0.05, transition)
+        self.segments = sorted
+        self.transition = transition
+        tracks = sorted.map { segment in
+            segment.follow && !mouse.isEmpty ? FollowTrack(segment: segment, transition: transition, mouse: mouse) : nil
+        }
+    }
+
+    /// 区間 i の、時刻 t での中心
+    private func center(_ i: Int, at t: Double) -> CGPoint {
+        tracks[i]?.center(at: t) ?? CGPoint(x: segments[i].centerX, y: segments[i].centerY)
     }
 
     private static func ease(_ x: Double) -> Double {
@@ -43,14 +57,14 @@ public struct ZoomTimeline: Sendable {
         guard let i = segments.lastIndex(where: { $0.start <= t }) else { return .identity }
         let s = segments[i]
         guard t <= s.end else { return .identity }
-        let target = ZoomState(scale: s.scale, center: CGPoint(x: s.centerX, y: s.centerY))
+        let target = ZoomState(scale: s.scale, center: center(i, at: t))
         let d = min(transition, (s.end - s.start) / 2)
         guard d > 0 else { return target }
         // 前後の区間とつながっているときは、引かずにそのまま横へ移動する
         let previous = i > 0 && abs(segments[i - 1].end - s.start) < 0.03 ? segments[i - 1] : nil
         let hasNext = i + 1 < segments.count && abs(segments[i + 1].start - s.end) < 0.03
         if t < s.start + d {
-            let from = previous.map { ZoomState(scale: $0.scale, center: CGPoint(x: $0.centerX, y: $0.centerY)) }
+            let from = previous.map { ZoomState(scale: $0.scale, center: center(i - 1, at: $0.end)) }
                 ?? ZoomState(scale: 1, center: target.center)
             return Self.mix(from, target, Self.ease((t - s.start) / d))
         }
@@ -58,6 +72,81 @@ public struct ZoomTimeline: Sendable {
             return Self.mix(ZoomState(scale: 1, center: target.center), target, Self.ease((s.end - t) / d))
         }
         return target
+    }
+}
+
+/// カーソルに追従するズームの、中心の軌道。
+/// 寄り終えたあと、カーソルが映している範囲の中央あたり（遊び）から出たときだけ、
+/// 出たぶんだけ範囲を動かす。小さな動きでは動かさない。動きは前後の時刻でならして、なめらかにする
+struct FollowTrack: Sendable {
+    /// 軌道を作る時間の刻み（秒）
+    static let step = 1.0 / 60
+    /// 遊びの大きさ（映す範囲の半分に対する割合）。カーソルがこの内側にあるあいだは動かさない
+    static let slack = 0.5
+    /// 動きをならす時間（秒）
+    static let smoothing = 0.15
+
+    let start: Double
+    let centers: [CGPoint]
+
+    init(segment: ZoomSegment, transition: Double, mouse: [MouseSample]) {
+        start = segment.start
+        let half = 0.5 / max(1, segment.scale)
+        let zone = half * Self.slack
+        /// 中心の範囲。映す範囲が録画対象からはみ出さないところまで
+        func bounded(_ v: Double) -> Double { min(max(v, half), 1 - half) }
+        /// カーソルの位置。録画対象の外にあるときは、端にあるものとして扱う
+        func cursor(_ t: Double) -> CGPoint? {
+            mouse.position(at: t).map { CGPoint(x: min(max($0.x, 0), 1), y: min(max($0.y, 0), 1)) }
+        }
+        /// いまの位置 from を、カーソル p が遊びに収まるところまで、最小限だけ動かす
+        func pulled(_ from: Double, toward p: Double) -> Double {
+            bounded(min(max(from, p - zone), p + zone))
+        }
+
+        // 寄り終える時刻
+        let arrival = segment.start + min(transition, (segment.end - segment.start) / 2)
+        // 寄る先。自動ズームは、きっかけの操作の位置。それ以外は、寄り終えるときのカーソルの位置
+        var x = segment.centerX, y = segment.centerY
+        if !segment.auto, let p = cursor(arrival) {
+            x = p.x
+            y = p.y
+        }
+        x = bounded(x)
+        y = bounded(y)
+
+        let count = max(1, Int(((segment.end - segment.start) / Self.step).rounded(.up))) + 1
+        var xs = [Double](repeating: x, count: count)
+        var ys = [Double](repeating: y, count: count)
+        for k in 0..<count {
+            let t = segment.start + Double(k) * Self.step
+            // 寄っている途中は動かさない。寄り終えてから追う
+            if t >= arrival, let p = cursor(t) {
+                x = pulled(x, toward: p.x)
+                y = pulled(y, toward: p.y)
+            }
+            xs[k] = x
+            ys[k] = y
+        }
+        // 前から後ろへ、後ろから前へ、の 2 回ならす。遅れが出ず、カーソルが遊びを出る少し前から動き始める
+        let alpha = 1 - exp(-Self.step / Self.smoothing)
+        Self.smooth(&xs, alpha)
+        Self.smooth(&ys, alpha)
+        centers = zip(xs, ys).map { CGPoint(x: $0, y: $1) }
+    }
+
+    private static func smooth(_ values: inout [Double], _ alpha: Double) {
+        guard values.count > 1 else { return }
+        for k in 1..<values.count { values[k] = values[k - 1] + (values[k] - values[k - 1]) * alpha }
+        for k in stride(from: values.count - 2, through: 0, by: -1) { values[k] = values[k + 1] + (values[k] - values[k + 1]) * alpha }
+    }
+
+    func center(at t: Double) -> CGPoint {
+        let position = min(max((t - start) / Self.step, 0), Double(centers.count - 1))
+        let i = min(Int(position), centers.count - 1)
+        let j = min(i + 1, centers.count - 1)
+        let f = position - Double(i)
+        return CGPoint(x: centers[i].x + (centers[j].x - centers[i].x) * f, y: centers[i].y + (centers[j].y - centers[i].y) * f)
     }
 }
 
