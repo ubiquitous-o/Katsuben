@@ -33,7 +33,7 @@ The Japanese README is the source of truth. This file is a translation of it.
 |---|---|
 | Canvas | Aspect ratio, padding, corner radius, shadow, solid or gradient background |
 | Zoom | Added automatically where the cursor dwells. Zooms can be added, selected, moved, resized, and deleted in the timeline |
-| Input overlays | Click effect, cursor highlight, and display of keystrokes and mouse actions (left, right, and middle click, double click, scrolling) |
+| Input overlays | Click effect, cursor highlight, keystroke display, and mouse action display (a mouse figure in a corner of the frame indicates left, right, and middle click, double click, and scrolling) |
 | Camera overlay | A shape (circle, rounded, square) or a person cutout with the background removed, processed on the Mac. For shapes, the background behind the person can be replaced with an image and blurred. Position, size, margin, and outline are adjustable |
 | Captions | Transcription with Whisper, processed on the Mac. Captions can be added, selected, moved, resized, and deleted in the timeline. Text editing and SRT export |
 | Character voice | Synthesizes speech from the caption text and replaces the recorded audio |

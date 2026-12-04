@@ -140,10 +140,21 @@ public struct KeyOverlaySettings: Codable, Equatable, Sendable {
     public var size: Double = 0.035
     /// 表示し続ける秒数
     public var hold: Double = 1.4
-    /// マウス操作（クリックの種類・スクロール・ピンチ）も表示するか。以前のプロジェクトには無い（表示する）
-    public var showMouse: Bool?
 
-    public var showsMouse: Bool { showMouse ?? true }
+    public init() {}
+}
+
+/// マウス操作の表示。画面の隅にマウスの図を置き、押したボタンとホイールの動きをそこで見せる
+public struct MouseOverlaySettings: Codable, Equatable, Sendable {
+    public var enabled: Bool = true
+    public var anchor: OverlayAnchor = .bottomLeft
+    /// キャンバス短辺に対する、マウスの図の高さの割合
+    public var size: Double = 0.11
+    /// 押したボタンや、回したホイールを塗る色
+    public var color: RGBA = .yellow
+
+    /// 置ける場所（画面の四隅）
+    public static let anchors: [OverlayAnchor] = [.bottomLeft, .bottomRight, .topLeft, .topRight]
 
     public init() {}
 }
@@ -489,6 +500,7 @@ public struct ProjectManifest: Codable, Equatable, Sendable {
     public var canvas = CanvasSettings()
     public var cursor = CursorSettings()
     public var keys = KeyOverlaySettings()
+    public var mouse = MouseOverlaySettings()
     public var camera = CameraSettings()
     public var zoom = ZoomSettings()
     public var captions = CaptionSettings()
@@ -501,12 +513,17 @@ public struct ProjectManifest: Codable, Equatable, Sendable {
     public init() {}
 
     enum CodingKeys: String, CodingKey {
-        case version, name, createdAt, media, canvas, cursor, keys, camera, zoom, captions, audio, voice, credit, edits, export
+        case version, name, createdAt, media, canvas, cursor, keys, mouse, camera, zoom, captions, audio, voice, credit, edits, export
     }
 
     /// 以前の形式にだけあった節
     private enum LegacyKeys: String, CodingKey {
         case trim
+    }
+
+    /// 以前の形式の、キー表示の設定の中のマウス操作の切り替え
+    private struct LegacyKeyOverlay: Decodable {
+        var showMouse: Bool?
     }
 
     /// 項目が増減しても古いプロジェクトを開けるよう、読めなかった節は既定値にする
@@ -519,6 +536,12 @@ public struct ProjectManifest: Codable, Equatable, Sendable {
         canvas = (try? c.decode(CanvasSettings.self, forKey: .canvas)) ?? .init()
         cursor = (try? c.decode(CursorSettings.self, forKey: .cursor)) ?? .init()
         keys = (try? c.decode(KeyOverlaySettings.self, forKey: .keys)) ?? .init()
+        if let saved = try? c.decode(MouseOverlaySettings.self, forKey: .mouse) {
+            mouse = saved
+        } else if let legacy = try? c.decode(LegacyKeyOverlay.self, forKey: .keys), legacy.showMouse == false {
+            // 以前は、キー表示の設定の中にマウス操作の切り替えがあった
+            mouse.enabled = false
+        }
         camera = (try? c.decode(CameraSettings.self, forKey: .camera)) ?? .init()
         zoom = (try? c.decode(ZoomSettings.self, forKey: .zoom)) ?? .init()
         captions = (try? c.decode(CaptionSettings.self, forKey: .captions)) ?? .init()

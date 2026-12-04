@@ -828,7 +828,7 @@ final class RenderExportTests: XCTestCase {
         }
     }
 
-    func testKeyBadges() throws {
+    func testKeyBadges() {
         let keys = [
             KeyEvent(t: 0.0, key: "H", modifiers: [], special: false),
             KeyEvent(t: 0.2, key: "I", modifiers: [], special: false),
@@ -840,39 +840,148 @@ final class RenderExportTests: XCTestCase {
         let all = KeyBadge.build(keys: keys, mode: .all)
         XCTAssertEqual(all.map { $0.text(at: 10) }, ["HI", "⌘S", "↩"])
         XCTAssertEqual(all[0].text(at: 0.1), "H")
+    }
 
-        // マウス操作（クリックの種類・スクロール・ピンチ）も、時刻の順にならぶ
-        let before = LanguageSettings.current
-        defer { LanguageSettings.shared.override(before) }
-        LanguageSettings.shared.override(.ja)
-        var events = RecordedEvents(keys: keys)
+    func testMouseIndicator() throws {
+        var events = RecordedEvents()
         events.clicks = [
             ClickEvent(t: 1.0, x: 0.5, y: 0.5, button: 0, count: 1),
             ClickEvent(t: 1.2, x: 0.5, y: 0.5, button: 0, count: 2),
             ClickEvent(t: 2.0, x: 0.5, y: 0.5, button: 1, count: 1, modifiers: ["⌘"]),
-            ClickEvent(t: 2.5, x: 0.5, y: 0.5, button: 2),
+            ClickEvent(t: 3.0, x: 0.5, y: 0.5, button: 2),
+            ClickEvent(t: 3.5, x: 0.5, y: 0.5, button: 4),
         ]
         events.scrolls = [
             ScrollEvent(t: 4, end: 4.8, x: 0.5, y: 0.5, dx: 0, dy: -30),
             ScrollEvent(t: 6, end: 6.2, x: 0.5, y: 0.5, dx: 0, dy: 0.2, kind: .pinch),
             ScrollEvent(t: 7, end: 7.1, x: 0.5, y: 0.5, dx: 0, dy: 12, modifiers: ["⌃"]),
         ]
-        let mixed = KeyBadge.build(events: events, mode: .shortcuts, mouse: true)
-        XCTAssertEqual(mixed.map { $0.text(at: 10) }, ["⌘S", "ダブルクリック", "⌘ 右クリック", "中クリック", "↩", "スクロール ↓", "ピンチ（拡大）", "⌃ スクロール ↑"])
-        XCTAssertEqual(mixed[1].text(at: 1.1), "左クリック", "2 回目のクリックまでは、ふつうのクリック")
-        XCTAssertEqual(mixed[5].end, 4.8, accuracy: 1e-9, "回しているあいだは出し続ける")
-        XCTAssertEqual(KeyBadge.build(events: events, mode: .shortcuts, mouse: false).count, 2)
-        var settings = KeyOverlaySettings()
-        XCTAssertTrue(settings.showsMouse)
-        settings.showMouse = false
-        XCTAssertFalse(settings.showsMouse)
+
+        // 何もしていないあいだは、どこも塗らない
+        XCTAssertTrue(MouseIndicatorState(events: events, at: 0.5).isIdle)
+        // 左クリックは左のボタンだけ
+        var s = MouseIndicatorState(events: events, at: 1.05)
+        XCTAssertEqual(s.left, 1)
+        XCTAssertEqual(s.right, 0)
+        XCTAssertEqual(s.label, "")
+        // ダブルクリックは、もう一度押して「×2」を添える。あいだでいったん弱まる
+        XCTAssertLessThan(MouseIndicatorState(events: events, at: 1.19).left, 0.8)
+        s = MouseIndicatorState(events: events, at: 1.25)
+        XCTAssertEqual(s.left, 1)
+        XCTAssertEqual(s.label, "×2")
+        // 右クリックは右のボタン。押していた修飾キーを添える
+        s = MouseIndicatorState(events: events, at: 2.05)
+        XCTAssertEqual(s.right, 1)
+        XCTAssertEqual(s.left, 0)
+        XCTAssertEqual(s.label, "⌘")
+        // 押したあとは、すぐに元へ戻る。文字はもう少し残る
+        XCTAssertEqual(MouseIndicatorState(events: events, at: 2.25).right, 0.5, accuracy: 0.01)
+        s = MouseIndicatorState(events: events, at: 2.5)
+        XCTAssertEqual(s.right, 0)
+        XCTAssertEqual(s.label, "⌘")
+        XCTAssertEqual(MouseIndicatorState(events: events, at: 2.8).label, "")
+        // ホイールのクリックと、そのほかのボタン
+        XCTAssertEqual(MouseIndicatorState(events: events, at: 3.05).middle, 1)
+        s = MouseIndicatorState(events: events, at: 3.55)
+        XCTAssertEqual(s.side, 1)
+        XCTAssertEqual(s.middle, 0)
+        // スクロールは、回しているあいだ続く。止めると消えていく
+        s = MouseIndicatorState(events: events, at: 4.4)
+        XCTAssertEqual(s.wheel?.kind, .scroll)
+        XCTAssertEqual(s.wheel?.direction, 1)
+        XCTAssertEqual(s.wheel?.strength, 1)
+        XCTAssertFalse(s.isIdle)
+        XCTAssertEqual(try XCTUnwrap(MouseIndicatorState(events: events, at: 4.95).wheel).strength, 0.5, accuracy: 0.01)
+        XCTAssertNil(MouseIndicatorState(events: events, at: 5.2).wheel)
+        // ピンチ
+        s = MouseIndicatorState(events: events, at: 6.1)
+        XCTAssertEqual(s.wheel?.kind, .pinch)
+        XCTAssertEqual(s.wheel?.direction, 0)
+        // 修飾キーを押しながらのスクロール
+        s = MouseIndicatorState(events: events, at: 7.05)
+        XCTAssertEqual(s.wheel?.direction, 0)
+        XCTAssertEqual(s.label, "⌃")
+
+        // 画面の隅に図を描く。押したボタンだけが色で塗られる
+        var manifest = ProjectManifest()
+        manifest.media.width = 1280
+        manifest.media.height = 720
+        manifest.media.duration = 10
+        manifest.canvas.background = .solid
+        manifest.canvas.colorA = RGBA(0, 0, 1)
+        XCTAssertEqual(manifest.mouse.anchor, .bottomLeft)
+        let canvas = CGSize(width: 1280, height: 720)
+        let renderer = FrameRenderer()
+        func frame(_ time: Double, _ manifest: ProjectManifest) -> CIImage {
+            renderer.render(screen: nil, camera: nil, time: time, state: RenderState(manifest: manifest, events: events), canvas: canvas)
+        }
+        // 図の高さは 720 × 0.11 = 79、幅は 51。左下の角から 22 + 3 の位置に本体がある
+        func color(_ image: CIImage, x: Int, y: Int) -> (r: Int, g: Int, b: Int) {
+            let q = pixels(image, size: canvas)
+            let j = ((q.height - 1 - y) * q.width + x) * 4
+            return (Int(q.data[j]), Int(q.data[j + 1]), Int(q.data[j + 2]))
+        }
+        let leftButton = (x: 35, y: 90), rightButton = (x: 66, y: 90), palm = (x: 50, y: 45)
+        var image = frame(1.05, manifest)
+        var c = color(image, x: leftButton.x, y: leftButton.y)
+        XCTAssertGreaterThan(c.r, 200, "左のボタンが塗られる")
+        XCTAssertLessThan(c.b, 90)
+        c = color(image, x: rightButton.x, y: rightButton.y)
+        XCTAssertLessThan(c.r, 80, "右のボタンは塗られない")
+        image = frame(2.05, manifest)
+        XCTAssertGreaterThan(color(image, x: rightButton.x, y: rightButton.y).r, 200, "右のボタンが塗られる")
+        XCTAssertLessThan(color(image, x: leftButton.x, y: leftButton.y).r, 80)
+        // 何もしていないときも、図そのものは出ている
+        c = color(frame(0.5, manifest), x: palm.x, y: palm.y)
+        XCTAssertLessThan(c.b, 120, "本体の暗い色")
+        // 表示を切ると出ない。位置を変えると、そこには出ない
+        var hidden = manifest
+        hidden.mouse.enabled = false
+        XCTAssertGreaterThan(color(frame(1.05, hidden), x: palm.x, y: palm.y).b, 240)
+        var moved = manifest
+        moved.mouse.anchor = .topRight
+        XCTAssertGreaterThan(color(frame(1.05, moved), x: palm.x, y: palm.y).b, 240)
+        XCTAssertLessThan(color(frame(1.05, moved), x: 1280 - 1 - palm.x, y: 720 - 22 - 3 - 79 + 20).b, 120)
+        // マウス操作の記録が無い録画では出さない
+        let empty = renderer.render(screen: nil, camera: nil, time: 1, state: RenderState(manifest: manifest, events: RecordedEvents()), canvas: canvas)
+        XCTAssertGreaterThan(color(empty, x: palm.x, y: palm.y).b, 240)
+
+        // 目で確かめるための一覧（KATSUBEN_TEST_OUT があるときだけ）
+        if let out = ProcessInfo.processInfo.environment["KATSUBEN_TEST_OUT"] {
+            var big = manifest
+            big.mouse.size = 0.3
+            big.canvas.colorA = RGBA(0.2, 0.45, 0.4)
+            let times = [0.5, 1.05, 1.25, 2.05, 3.05, 3.55, 4.1, 4.3, 6.05, 6.2, 7.05]
+            let cell = CGRect(x: 0, y: 0, width: 190, height: 330)
+            var sheet = CIImage.empty()
+            for (i, time) in times.enumerated() {
+                sheet = frame(time, big).cropped(to: cell).transformed(by: CGAffineTransform(translationX: cell.width * CGFloat(i), y: 0)).composited(over: sheet)
+            }
+            try writePNG(sheet, size: CGSize(width: cell.width * CGFloat(times.count), height: cell.height), to: URL(fileURLWithPath: out).appendingPathComponent("mouse-indicator.png"))
+            try writePNG(frame(2.05, manifest), size: canvas, to: URL(fileURLWithPath: out).appendingPathComponent("mouse-frame.png"))
+        }
 
         // 保存して読み直せる。スクロールや押した回数の無い、以前の録画も読める
+        let before = LanguageSettings.current
+        defer { LanguageSettings.shared.override(before) }
+        LanguageSettings.shared.override(.ja)
         XCTAssertEqual(try JSONDecoder().decode(RecordedEvents.self, from: JSONEncoder().encode(events)), events)
         let old = try JSONDecoder().decode(RecordedEvents.self, from: Data(#"{"mouse":[],"clicks":[{"t":1,"x":0.5,"y":0.5,"button":1}],"keys":[]}"#.utf8))
         XCTAssertEqual(old.clicks.first?.label, "右クリック")
         XCTAssertTrue(old.scrolls.isEmpty)
-        let oldKeys = try JSONDecoder().decode(KeyOverlaySettings.self, from: Data(#"{"enabled":true,"mode":"all","anchor":"bottomCenter","size":0.035,"hold":1.4}"#.utf8))
-        XCTAssertTrue(oldKeys.showsMouse)
+        XCTAssertEqual(MouseIndicatorState(events: old, at: 1.05).right, 1)
+
+        // 以前のプロジェクト：マウス操作の切り替えは、キー表示の設定の中にあった
+        XCTAssertEqual(try JSONDecoder().decode(ProjectManifest.self, from: JSONEncoder().encode(moved)).mouse, moved.mouse)
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(ProjectManifest())) as? [String: Any])
+        XCTAssertNotNil(object["mouse"])
+        object["mouse"] = nil
+        XCTAssertTrue(try JSONDecoder().decode(ProjectManifest.self, from: JSONSerialization.data(withJSONObject: object)).mouse.enabled)
+        var oldKeys = try XCTUnwrap(object["keys"] as? [String: Any])
+        oldKeys["showMouse"] = false
+        object["keys"] = oldKeys
+        let migrated = try JSONDecoder().decode(ProjectManifest.self, from: JSONSerialization.data(withJSONObject: object))
+        XCTAssertFalse(migrated.mouse.enabled)
+        XCTAssertTrue(migrated.keys.enabled)
     }
 }

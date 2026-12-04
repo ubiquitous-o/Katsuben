@@ -162,7 +162,6 @@ struct InspectorView: View {
                     SliderRow(title: L("サイズ", "Size"), value: $model.manifest.cursor.clickSize, range: 0.015...0.12, format: percent)
                 }
                 LabeledContent(L("クリックの記録数", "Recorded Clicks"), value: "\(model.events.clicks.count)")
-                LabeledContent(L("スクロールの記録数", "Recorded Scrolls"), value: "\(model.events.scrolls.count)")
             }
             Section(L("カーソル", "Cursor")) {
                 Toggle(L("カーソルをハイライト", "Highlight Cursor"), isOn: $model.manifest.cursor.highlight)
@@ -170,6 +169,20 @@ struct InspectorView: View {
                     ColorPicker(L("色", "Color"), selection: $model.manifest.cursor.highlightColor.color, supportsOpacity: true)
                     SliderRow(title: L("サイズ", "Size"), value: $model.manifest.cursor.highlightSize, range: 0.01...0.1, format: percent)
                 }
+            }
+            Section(L("マウス操作", "Mouse Actions")) {
+                Toggle(L("マウス操作を表示", "Show Mouse Actions"), isOn: $model.manifest.mouse.enabled)
+                if model.manifest.mouse.enabled {
+                    Picker(L("位置", "Position"), selection: $model.manifest.mouse.anchor) {
+                        ForEach(MouseOverlaySettings.anchors, id: \.self) { Text($0.label).tag($0) }
+                    }
+                    SliderRow(title: L("サイズ", "Size"), value: $model.manifest.mouse.size, range: 0.06...0.22, format: percent)
+                    ColorPicker(L("色", "Color"), selection: $model.manifest.mouse.color.color, supportsOpacity: false)
+                }
+                Text(L("画面の隅にマウスの図を表示し、押したボタン、スクロール、ピンチをその図で示します。", "Shows a mouse figure in a corner of the frame and indicates pressed buttons, scrolling, and pinching on it."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                LabeledContent(L("スクロールの記録数", "Recorded Scrolls"), value: "\(model.events.scrolls.count)")
             }
             Section(L("キー入力", "Keystrokes")) {
                 Toggle(L("キー入力を表示", "Show Keystrokes"), isOn: $model.manifest.keys.enabled)
@@ -182,8 +195,6 @@ struct InspectorView: View {
                     }
                     SliderRow(title: L("サイズ", "Size"), value: $model.manifest.keys.size, range: 0.02...0.08, format: percent)
                     SliderRow(title: L("表示時間", "Display Time"), value: $model.manifest.keys.hold, range: 0.5...4) { String(format: L("%.1f 秒", "%.1f s"), $0) }
-                    Toggle(L("マウス操作を表示", "Show Mouse Actions"), isOn: Binding(get: { model.manifest.keys.showsMouse }, set: { model.manifest.keys.showMouse = $0 }))
-                        .help(L("クリックの種類（左・右・中・ダブルクリック）、スクロール、ピンチを表示します", "Shows the kind of click (left, right, middle, double), scrolling, and pinching"))
                 }
                 LabeledContent(L("キー入力の記録数", "Recorded Keystrokes"), value: "\(model.events.keys.count)")
                 if model.events.keys.isEmpty {

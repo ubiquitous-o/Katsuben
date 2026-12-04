@@ -15,6 +15,7 @@ extension RGBA {
 /// 1 フレームを組み立てる。プレビューと書き出しで同じものを使う
 final class FrameRenderer {
     private let text = TextRasterizer()
+    private let mouse = MouseGlyph()
 
     func render(screen: CIImage?, camera: CIImage?, time: Double, state: RenderState, canvas: CGSize) -> CIImage {
         let m = state.manifest
@@ -93,6 +94,11 @@ final class FrameRenderer {
         // キー表示
         if m.keys.enabled {
             output = keyBadges(state: state, time: time, layout: layout, captionTop: captionTop, over: output)
+        }
+
+        // マウス操作（画面の隅のマウスの図）
+        if m.mouse.enabled, !(state.events.clicks.isEmpty && state.events.scrolls.isEmpty) {
+            output = mouseIndicator(state: state, time: time, layout: layout, over: output)
         }
 
         // 声のクレジット表記
@@ -401,6 +407,33 @@ final class FrameRenderer {
             kCIInputBackgroundImageKey: out,
             kCIInputMaskImageKey: mask,
         ])
+    }
+
+    /// 画面の隅にマウスの図を置く。押したボタンとホイールの動きを、その図の上で見せる
+    private func mouseIndicator(state: RenderState, time: Double, layout: FrameLayout, over base: CIImage) -> CIImage {
+        let settings = state.manifest.mouse
+        let unit = layout.unit
+        let status = MouseIndicatorState(events: state.events, at: time)
+        guard let glyph = mouse.image(state: status, height: unit * settings.size, color: settings.color) else { return base }
+        let size = glyph.extent.size
+        let origin = anchoredOrigin(settings.anchor, size: size, margin: unit * 0.03, canvas: layout.canvas)
+        var out = glyph.transformed(by: CGAffineTransform(translationX: origin.x, y: origin.y)).composited(over: base)
+
+        // 修飾キーと「×2」は、図の内側（画面の中央寄り）に添える
+        let font = size.height * 0.17
+        let style = TextRasterizer.Style(
+            fontSize: font, bold: true, textColor: .white, background: RGBA(0.08, 0.08, 0.1, 0.82),
+            maxWidth: 0, paddingX: font * 0.45, paddingY: font * 0.2, cornerRadius: font * 0.4
+        )
+        if let label = text.image(text: status.label, style: style) {
+            let edge = unit * 0.01
+            let centered = origin.x + (size.width - label.extent.width) / 2
+            let x = min(max(centered, edge), layout.canvas.width - label.extent.width - edge)
+            let gap = font * 0.35
+            let y = settings.anchor.isTop ? origin.y - gap - label.extent.height : origin.y + size.height + gap
+            out = label.transformed(by: CGAffineTransform(translationX: x.rounded(), y: y.rounded())).composited(over: out)
+        }
+        return out
     }
 
     private func keyBadges(state: RenderState, time: Double, layout: FrameLayout, captionTop: CGFloat, over base: CIImage) -> CIImage {

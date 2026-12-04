@@ -5,10 +5,6 @@ import Foundation
 public struct KeyBadge: Equatable, Sendable {
     public var parts: [Part]
     public var isTyping: Bool
-    /// true なら、新しい部分が前の部分を置き換える（「左クリック」→「ダブルクリック」）。false なら後ろにつなぐ
-    public var replaces = false
-    /// 最後の部分より後まで続く操作（スクロール）の、終わりの時刻
-    public var until: Double?
 
     public struct Part: Equatable, Sendable {
         public var t: Double
@@ -16,32 +12,10 @@ public struct KeyBadge: Equatable, Sendable {
     }
 
     public var start: Double { parts.first?.t ?? 0 }
-    public var end: Double { max(parts.last?.t ?? 0, until ?? 0) }
+    public var end: Double { parts.last?.t ?? 0 }
 
     public func text(at t: Double) -> String {
-        let shown = parts.filter { $0.t <= t }
-        return replaces ? (shown.last?.text ?? "") : shown.map(\.text).joined()
-    }
-
-    /// キー入力とマウス操作（クリックの種類・スクロール・ピンチ）を、時刻の順にならべる
-    public static func build(events: RecordedEvents, mode: KeyDisplayMode, mouse: Bool) -> [KeyBadge] {
-        var badges = build(keys: events.keys, mode: mode)
-        guard mouse else { return badges }
-        var last: (click: ClickEvent, index: Int)?
-        for click in events.clicks.sorted(by: { $0.t < $1.t }) {
-            // ダブルクリックは、1 回目のクリックの表示を書き換える
-            if (click.count ?? 1) >= 2, let previous = last, previous.click.button == click.button, click.t - previous.click.t < 0.8 {
-                badges[previous.index].parts.append(Part(t: click.t, text: click.label))
-                last = (click, previous.index)
-            } else {
-                badges.append(KeyBadge(parts: [Part(t: click.t, text: click.label)], isTyping: false, replaces: true))
-                last = (click, badges.count - 1)
-            }
-        }
-        for scroll in events.scrolls {
-            badges.append(KeyBadge(parts: [Part(t: scroll.t, text: scroll.label)], isTyping: false, until: scroll.end))
-        }
-        return badges.sorted { $0.start < $1.start }
+        parts.filter { $0.t <= t }.map(\.text).joined()
     }
 
     public static func build(keys: [KeyEvent], mode: KeyDisplayMode) -> [KeyBadge] {
@@ -80,7 +54,7 @@ public struct RenderState: Sendable {
         timeMap = manifest.timeMap
         backdropURL = directory.flatMap { manifest.cameraBackdropURL(in: $0) }
         zoom = ZoomTimeline(segments: manifest.zoom.segments, transition: manifest.zoom.transition)
-        badges = KeyBadge.build(events: events, mode: manifest.keys.mode, mouse: manifest.keys.showsMouse)
+        badges = KeyBadge.build(keys: events.keys, mode: manifest.keys.mode)
     }
 }
 
