@@ -84,9 +84,9 @@ public struct CanvasSettings: Codable, Equatable, Sendable {
     public var colorA = RGBA(0.36, 0.30, 0.90)
     public var colorB = RGBA(0.95, 0.45, 0.60)
     /// キャンバス短辺に対する余白の割合 (0...0.25)
-    public var padding: Double = 0.06
+    public var padding: Double = 0
     /// キャンバス短辺に対する角丸半径の割合 (0...0.1)
-    public var cornerRadius: Double = 0.018
+    public var cornerRadius: Double = 0
     /// 影の濃さ (0...1)
     public var shadow: Double = 0.5
 
@@ -272,7 +272,7 @@ public struct AutoZoomParams: Codable, Equatable, Sendable {
     /// カーソルを小さく回したり振ったりして示した場所へズームする
     public var onWiggle: Bool = true
     /// きっかけの操作のあと、ズームしたままにする秒数
-    public var hold: Double = 1.5
+    public var hold: Double = 1.0
     public var scale: Double = 2.0
 
     public init() {}
@@ -286,7 +286,7 @@ public struct AutoZoomParams: Codable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         onClick = try c.decodeIfPresent(Bool.self, forKey: .onClick) ?? true
         onWiggle = try c.decodeIfPresent(Bool.self, forKey: .onWiggle) ?? true
-        hold = try c.decodeIfPresent(Double.self, forKey: .hold) ?? 1.5
+        hold = try c.decodeIfPresent(Double.self, forKey: .hold) ?? 1.0
         scale = try c.decodeIfPresent(Double.self, forKey: .scale) ?? 2.0
     }
 }
