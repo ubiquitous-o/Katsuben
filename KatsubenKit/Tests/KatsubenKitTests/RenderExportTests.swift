@@ -1245,6 +1245,15 @@ final class RenderExportTests: XCTestCase {
             for i in order { ProjectStore.noteRecent(urls[i], defaults: defaults) }
             XCTAssertEqual(names(), ["new", "middle", "old"], "\(order)")
         }
+        // フォルダの中のプロジェクトを、まとめて覚える。プロジェクトでないものは数えない
+        try FileManager.default.createDirectory(at: dir.appendingPathComponent("not-a-project"), withIntermediateDirectories: true)
+        try Data().write(to: dir.appendingPathComponent("file.txt"))
+        XCTAssertEqual(ProjectStore.projects(in: dir).map { $0.deletingPathExtension().lastPathComponent }, ["new", "middle", "old"])
+        XCTAssertEqual(ProjectStore.projects(in: urls[0]), [])
+        defaults.removeObject(forKey: "recentProjects")
+        XCTAssertEqual(names(), [])
+        ProjectStore.noteRecent(contentsOf: ProjectStore.projects(in: dir), defaults: defaults)
+        XCTAssertEqual(names(), ["new", "middle", "old"])
         // 消えたプロジェクトは出さない
         try FileManager.default.removeItem(at: urls[1])
         XCTAssertEqual(names(), ["new", "old"])

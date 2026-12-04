@@ -153,4 +153,18 @@ public enum ProjectStore {
         paths.insert(url.path, at: 0)
         defaults.set(Array(paths.prefix(20)), forKey: recentsKey)
     }
+
+    /// フォルダの直下にあるプロジェクト。並びは録画した日時の新しい順
+    public static func projects(in directory: URL) -> [URL] {
+        let children = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+        let dated: [(url: URL, date: Date)] = children.map { URL(fileURLWithPath: $0.path) }.filter {
+            FileManager.default.fileExists(atPath: $0.appendingPathComponent(Project.manifestName).path)
+        }.map { ($0, recordedAt($0)) }
+        return dated.sorted { $0.date != $1.date ? $0.date > $1.date : $0.url.path < $1.url.path }.map(\.url)
+    }
+
+    /// 複数のプロジェクトをまとめて覚える。先頭にあるものほど、あとまで残る
+    public static func noteRecent(contentsOf urls: [URL], defaults: UserDefaults = .standard) {
+        for url in urls.prefix(20).reversed() { noteRecent(url, defaults: defaults) }
+    }
 }

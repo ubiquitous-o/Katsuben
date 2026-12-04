@@ -21,6 +21,15 @@ public final class AppModel: ObservableObject {
     }
 
     func open(_ url: URL) {
+        // プロジェクトの入ったフォルダを選んだとき：中のプロジェクトを一覧に加えて、一覧を表示する
+        if !FileManager.default.fileExists(atPath: url.appendingPathComponent(Project.manifestName).path) {
+            let found = ProjectStore.projects(in: url)
+            if !found.isEmpty {
+                ProjectStore.noteRecent(contentsOf: found)
+                closeEditor()
+                return
+            }
+        }
         do {
             let project = try ProjectStore.load(url)
             editor?.close()
@@ -42,7 +51,7 @@ public final class AppModel: ObservableObject {
         panel.treatsFilePackagesAsDirectories = false
         panel.allowsMultipleSelection = false
         panel.directoryURL = ProjectStore.defaultDirectory
-        panel.message = L("Katsuben プロジェクト（.katsuben）を選択してください", "Select a Katsuben project (.katsuben)")
+        panel.message = L("Katsuben プロジェクト（.katsuben）、またはプロジェクトの入ったフォルダを選択してください", "Select a Katsuben project (.katsuben) or a folder that contains projects")
         if panel.runModal() == .OK, let url = panel.url {
             open(url)
         }
