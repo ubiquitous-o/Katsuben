@@ -12,40 +12,62 @@ A screen recorder and editor for macOS. Katsuben adds zooms, input overlays, a c
 
 - Requirements: macOS 15 or later, Apple Silicon
 - Interface languages: Japanese, English
-- Built with: Swift / SwiftUI / ScreenCaptureKit / AVFoundation
 
 The Japanese README is the source of truth. This file is a translation of it.
 
-## Features
+## Installation
 
-### Recording
+A prebuilt app is not distributed at this time. Build Katsuben from source with Xcode (16 or later).
 
-- Record an entire display or a single window
-- Capture system audio, microphone, camera, mouse activity (movement, kinds of clicks, scrolling), and keystrokes at the same time
-- Choose which keystrokes to record: All Keys, Shortcuts Only, or Off (the default is All Keys; the setting is kept across launches)
+Get this repository and run the following command in its folder.
+
+```bash
+xcodebuild -project Katsuben.xcodeproj -scheme Katsuben -configuration Debug -derivedDataPath build -skipMacroValidation -skipPackagePluginValidation build
+```
+
+Launch the built app.
+
+```bash
+open build/Build/Products/Debug/Katsuben.app
+```
+
+You can also open [Katsuben.xcodeproj](Katsuben.xcodeproj) in Xcode and run it.
+
+## Usage
+
+### 1. Record
+
+1. Launch Katsuben and select what to record: an entire display or a single window.
+2. Set the microphone, system audio, camera, cursor visibility, and keystroke recording.
+3. Click Start Recording. A countdown (3, 2, 1) appears at the center of the recording target, and then recording starts. Click Cancel during the countdown to cancel.
+4. To finish, click Stop in the control panel at the top of the screen (or press `⌘.`). The control panel does not appear in the video.
+5. When recording stops, the editor opens.
+
+In addition to video and audio, Katsuben records mouse activity (movement, kinds of clicks, scrolling) and keystrokes. The editor uses them for zooms and input overlays.
+
+Choose which keystrokes to record: All Keys, Shortcuts Only, or Off. The default is All Keys, and the setting is kept across launches.
 
 > [!WARNING]
 > All Keys also records the text you type and shows it in the video. Choose Shortcuts Only when you will type passwords or other sensitive text.
 
-### Editing
+### 2. Edit
 
-| Item | Description |
+The editor consists of a preview, a timeline, and a settings panel. Each tab of the settings panel adjusts the following.
+
+| Tab | Description |
 |---|---|
 | Canvas | Aspect ratio, padding, corner radius, shadow, solid or gradient background |
 | Zoom | Added automatically where you click and where you point by circling the cursor. Zooms can be added, selected, moved, resized, and deleted in the timeline |
-| Input overlays | Click effect, cursor highlight, keystroke display, and mouse action display (a mouse figure in a corner of the frame indicates left, right, and middle click, double click, and scrolling) |
-| Camera overlay | A shape (circle, rounded, square) or a person cutout with the background removed, processed on the Mac. For shapes, the background behind the person can be replaced with an image and blurred. Position, size, margin, and outline are adjustable |
-| Captions | Transcription with Whisper, processed on the Mac. Captions can be added, selected, moved, resized, and deleted in the timeline. Text editing and SRT export |
-| Character voice | Synthesizes speech from the caption text and replaces the recorded audio |
-| Split, delete, speed | Split clips, delete them (leaving a gap), delete gaps (closing them), and set the speed of each clip (×0.5 to ×16; audio is muted unless the speed is ×1) |
-| Undo and redo | Undo (`⌘Z`) and redo (`⇧⌘Z`) edits |
-| Volume | Separate levels for microphone, system audio, and character voice |
+| Input | Click effect, cursor highlight, keystroke display, and mouse action display (a mouse figure in a corner of the frame indicates left, right, and middle click, double click, and scrolling) |
+| Camera | A shape (circle, rounded, square) or a person cutout with the background removed. For shapes, the background behind the person can be replaced with an image and blurred. Position, size, margin, and outline are adjustable |
+| Captions | Transcription with Whisper. Captions can be added, selected, moved, resized, and deleted in the timeline. Text editing and SRT export |
+| Audio | Separate levels for microphone, system audio, and character voice. Synthesizes a character voice from the caption text and replaces the recorded audio |
 
-For the cutout, Katsuben detects the person area across the whole recording and positions the overlay based on that area. A negative margin places the overlay beyond the edge of the frame.
+- **Zoom**: zooms are added automatically right after recording. After changing the settings, use Regenerate Auto Zoom in the Zoom tab to apply them. Zooms you added manually are kept.
+- **Camera cutout**: Katsuben detects the person area across the whole recording and positions the overlay based on that area. A negative margin places the overlay beyond the edge of the frame.
+- **Captions and character voices**: the model is downloaded on first use.
 
-Projects are saved automatically in the `.katsuben` format. The default location is `~/Movies/Katsuben/`.
-
-### Timeline shortcuts
+#### Timeline shortcuts
 
 | Key | Action |
 |---|---|
@@ -58,19 +80,30 @@ Projects are saved automatically in the `.katsuben` format. The default location
 
 - Deleting a clip leaves a gap of the same length (black video, no audio). Select the gap and delete it to move the following clips forward.
 - To shorten the export range, split at the boundary of the unwanted part and delete that clip (there is no separate trim feature).
-- To change the speed, select a clip and use Speed in the transport bar.
+- To change the speed, select a clip and use Speed in the transport bar (×0.5 to ×16; audio is muted unless the speed is ×1).
 - Drag a zoom or caption block to move it, or drag either edge to resize it. Double-click the zoom track or the caption track to add one.
 - Times in the timeline match the times in the exported video.
 - Reordering (moving) clips is not supported.
 
-### Export
+### 3. Export
 
-- MP4 (H.264 / HEVC)
-- Selectable resolution, frame rate, and quality
+Click Export (`⌘E`) in the editor, choose the codec (H.264 / HEVC), resolution, frame rate, and quality, and export to MP4.
 
-### Interface language
+When the video uses a character voice, the export sheet shows the credit line and notes.
 
-By default Katsuben follows the macOS language setting. To change it, choose Katsuben > Settings… (`⌘,`) and select a Language. The app's interface switches immediately. Standard menu bar items and save dialogs switch after you relaunch the app.
+## Projects
+
+- Recordings and edits are saved automatically as a project (`.katsuben`). The default location is `~/Movies/Katsuben/`.
+- Open a saved project from Recent Projects on the launch screen, or with Open Project… (`⌘O`).
+- A `.katsuben` project is a folder containing the project settings (`project.json`), screen video (`screen.mov`), microphone audio (`mic.m4a`), camera video (`camera.mov`), recorded input (`events.json`), and character voices (`voice/`). Back up or move the whole folder.
+- When you open a project received from someone else, files outside the project folder are never read.
+
+## Your data
+
+- Recorded video, audio, and input are stored on your Mac. Katsuben does not send them to any external server.
+- Transcription, person cutout, and voice synthesis are processed on the Mac.
+- The network is used only to download the transcription and AI voice models on first use.
+- Katsuben only connects to VOICEVOX running on the same Mac.
 
 ## Character voices and terms of use
 
@@ -95,51 +128,9 @@ See [THIRD_PARTY_NOTICES.en.md](KatsubenKit/Sources/KatsubenKit/Resources/THIRD_
 
 Katsuben does not bundle VOICEVOX. When you install and launch [VOICEVOX](https://voicevox.hiroshiba.jp/), Katsuben connects to the instance on the same Mac (`http://127.0.0.1:50021`) to generate speech. Katsuben only connects to VOICEVOX on this Mac, even if a project file points to another server. Caption text is never sent off the Mac.
 
-## Build and run
+## Interface language
 
-Xcode 16 or later is required.
-
-```bash
-xcodebuild -project Katsuben.xcodeproj -scheme Katsuben -configuration Debug -derivedDataPath build -skipMacroValidation -skipPackagePluginValidation build
-```
-
-```bash
-open build/Build/Products/Debug/Katsuben.app
-```
-
-You can also open [Katsuben.xcodeproj](Katsuben.xcodeproj) in Xcode and run it.
-
-### Tests
-
-```bash
-cd KatsubenKit && swift test
-```
-
-The tests verify compositing and export with generated footage. Screen recording permission is not needed.
-
-## Project layout
-
-```
-App/                     App entry point (@main), icon, localized Info.plist strings
-Config/Info.plist        .katsuben file association and related settings
-Config/Signing.xcconfig  Signing settings (Local.xcconfig takes precedence if present)
-Design/Katsuben.icon     Icon source (Icon Composer format)
-Katsuben.xcodeproj
-KatsubenKit/             All logic and UI (Swift package)
-  Sources/KatsubenKit/
-    Model/               Project format, saving and loading, interface language
-    Recording/           Screen, camera, and input event recording
-    Render/              Compositing, zoom, person-area detection, time mapping, export
-    Speech/              Transcription, voice synthesis, voice terms
-    UI/                  Recording screen, editor, settings
-    Resources/           License documents shown in the app
-  Tests/
-```
-
-- **Icon**: Xcode can use `Design/Katsuben.icon` directly only from Xcode 26. For now, a PNG with the layers flattened is placed in `App/Assets.xcassets/AppIcon.appiconset`. Regenerate the PNGs when the source changes.
-- **Project format**: a `.katsuben` project is a folder containing `project.json`, `screen.mov`, `mic.m4a`, `camera.mov`, `events.json`, and `voice/`.
-- **Projects from other people**: files outside the project folder are never read. Media whose file name contains `../` or links outside the folder is ignored.
-- **Interface strings**: written in code as Japanese and English pairs, `L("日本語", "English")`.
+By default Katsuben follows the macOS language setting. To change it, choose Katsuben > Settings… (`⌘,`) and select a Language. The app's interface switches immediately. Standard menu bar items and save dialogs switch after you relaunch the app.
 
 ## License
 
