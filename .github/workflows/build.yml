@@ -169,10 +169,10 @@ jobs:
           security delete-keychain "$keychain"
 
           codesign --verify --deep --strict "$app"
-          requirement=$(codesign -d -r- "$app" 2>&1)
+          requirement=$(codesign -d -r- "$app" 2> /dev/null | sed -n 's/^designated => //p')
           echo "$requirement"
-          expected="designated => identifier \"dev.katsuben.Katsuben\" and certificate leaf = H\"$CERTIFICATE_SHA1\""
-          if ! grep -qF "$expected" <<< "$requirement"; then
+          expected="identifier \"dev.katsuben.Katsuben\" and certificate leaf = H\"$CERTIFICATE_SHA1\""
+          if [ "$requirement" != "$expected" ]; then
             echo "署名の条件が想定と違う。想定: $expected" >&2
             exit 1
           fi
