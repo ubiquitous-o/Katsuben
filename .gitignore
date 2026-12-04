@@ -5,3 +5,4 @@ xcuserdata/
 *.xcuserstate
 Config/Local.xcconfig
 .claude/
+avatar_test_data/
