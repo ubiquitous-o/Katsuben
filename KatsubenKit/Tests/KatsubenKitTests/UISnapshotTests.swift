@@ -7,6 +7,74 @@ import XCTest
 /// KATSUBEN_TEST_UI=1 と KATSUBEN_TEST_OUT（出力先）を入れたときだけ動く
 @MainActor
 final class UISnapshotTests: XCTestCase {
+    /// プレビューの上のクリックとドラッグの位置は、プレビューの左上から測る。
+    /// 縦長のプレビューは左右の余白が大きいので、親の左上から測ると大きくずれる
+    func testPreviewHitLayerPosition() throws {
+        guard ProcessInfo.processInfo.environment["KATSUBEN_TEST_UI"] == "1" else {
+            throw XCTSkip("KATSUBEN_TEST_UI が無い")
+        }
+        final class Record {
+            var tap: CGPoint?
+            var start: CGPoint?
+            var translation: CGSize = .zero
+            var ended = false
+        }
+        // 600×400 の中の、左から 220、上から 20 にある 160×360（縦長）
+        let rect = CGRect(x: 220, y: 20, width: 160, height: 360)
+        let record = Record()
+        let view = ZStack {
+            Color.white
+            PreviewHitLayer(rect: rect, onTap: { record.tap = $0 }, onDrag: { start, translation in
+                record.start = start
+                record.translation = translation
+            }, onDragEnd: { record.ended = true })
+        }
+        .frame(width: 600, height: 400)
+        let host = NSHostingView(rootView: view)
+        host.frame = CGRect(x: 0, y: 0, width: 600, height: 400)
+        let window = NSWindow(contentRect: CGRect(x: -3000, y: -3000, width: 600, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+
+        /// 親の左上を原点にした位置で、マウスの操作を送る
+        func send(_ type: NSEvent.EventType, _ p: CGPoint) throws {
+            window.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(
+                with: type, location: CGPoint(x: p.x, y: 400 - p.y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+            )))
+        }
+        // プレビューの中の、左から 40、上から 90 を押す
+        let p = CGPoint(x: rect.minX + 40, y: rect.minY + 90)
+        try send(.leftMouseDown, p)
+        try send(.leftMouseUp, p)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        let tap = try XCTUnwrap(record.tap)
+        XCTAssertEqual(tap.x, 40.0 / 160, accuracy: 1e-6)
+        XCTAssertEqual(tap.y, 90.0 / 360, accuracy: 1e-6)
+
+        // 同じ位置から、右へ 30 ドラッグする
+        try send(.leftMouseDown, p)
+        for i in 1...6 { try send(.leftMouseDragged, CGPoint(x: p.x + CGFloat(i) * 5, y: p.y)) }
+        try send(.leftMouseUp, CGPoint(x: p.x + 30, y: p.y))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        let start = try XCTUnwrap(record.start)
+        XCTAssertEqual(start.x, 40.0 / 160, accuracy: 1e-6)
+        XCTAssertEqual(start.y, 90.0 / 360, accuracy: 1e-6)
+        XCTAssertEqual(record.translation.width, 30, accuracy: 1e-6)
+        XCTAssertEqual(record.translation.height, 0, accuracy: 1e-6)
+        XCTAssertTrue(record.ended)
+
+        // プレビューの外（左の余白）を押しても、何も起きない
+        record.tap = nil
+        try send(.leftMouseDown, CGPoint(x: 100, y: 200))
+        try send(.leftMouseUp, CGPoint(x: 100, y: 200))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertNil(record.tap)
+    }
+
     func testEditorSnapshots() throws {
         let env = ProcessInfo.processInfo.environment
         guard env["KATSUBEN_TEST_UI"] == "1", let outPath = env["KATSUBEN_TEST_OUT"] else {

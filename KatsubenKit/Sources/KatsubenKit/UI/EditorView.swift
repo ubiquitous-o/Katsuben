@@ -107,34 +107,26 @@ struct EditorView: View {
                         .shadow(radius: 8, y: 3)
                     // 選択中のズームがあれば、クリックした場所を中心にする。
                     // 3D モデルのアバターの上でドラッグすると、モデルの向きを変える
-                    Color.clear
-                        .contentShape(Rectangle())
-                        .frame(width: rect.width, height: rect.height)
-                        .position(x: rect.midX, y: rect.midY)
-                        .gesture(SpatialTapGesture().onEnded { value in
-                            guard model.selectedZoomID != nil, rect.width > 0, rect.height > 0 else { return }
-                            let p = CGPoint(x: (value.location.x) / rect.width, y: (value.location.y) / rect.height)
-                            model.setZoomCenter(previewFraction: p)
-                        })
-                        .simultaneousGesture(DragGesture(minimumDistance: 3).onChanged { value in
-                            guard rect.width > 0, rect.height > 0 else { return }
-                            if avatarDrag == nil {
-                                // モデルの絵の上から始めたドラッグだけ受け付ける
-                                let start = CGPoint(x: value.startLocation.x / rect.width, y: value.startLocation.y / rect.height)
-                                guard let area = model.avatarModelPreviewRect, area.contains(start) else {
-                                    avatarDrag = .ignored
-                                    return
-                                }
-                                avatarDrag = .turning(yaw: model.manifest.avatar.yaw, pitch: model.manifest.avatar.pitch, isFirst: true)
+                    PreviewHitLayer(rect: rect, onTap: { p in
+                        guard model.selectedZoomID != nil else { return }
+                        model.setZoomCenter(previewFraction: p)
+                    }, onDrag: { start, translation in
+                        if avatarDrag == nil {
+                            // モデルの絵の上から始めたドラッグだけ受け付ける
+                            guard let area = model.avatarModelPreviewRect, area.contains(start) else {
+                                avatarDrag = .ignored
+                                return
                             }
-                            guard case .turning(let yaw, let pitch, let isFirst) = avatarDrag, let area = model.avatarModelPreviewRect else { return }
-                            let dx = value.translation.width / (area.width * rect.width)
-                            let dy = value.translation.height / (area.height * rect.height)
-                            model.rotateAvatarModel(from: (yaw, pitch), dx: dx, dy: dy, isFirst: isFirst)
-                            avatarDrag = .turning(yaw: yaw, pitch: pitch, isFirst: false)
-                        }.onEnded { _ in
-                            avatarDrag = nil
-                        })
+                            avatarDrag = .turning(yaw: model.manifest.avatar.yaw, pitch: model.manifest.avatar.pitch, isFirst: true)
+                        }
+                        guard case .turning(let yaw, let pitch, let isFirst) = avatarDrag, let area = model.avatarModelPreviewRect else { return }
+                        let dx = translation.width / (area.width * rect.width)
+                        let dy = translation.height / (area.height * rect.height)
+                        model.rotateAvatarModel(from: (yaw, pitch), dx: dx, dy: dy, isFirst: isFirst)
+                        avatarDrag = .turning(yaw: yaw, pitch: pitch, isFirst: false)
+                    }, onDragEnd: {
+                        avatarDrag = nil
+                    })
                 } else {
                     ProgressView(L("読み込み中…", "Loading…"))
                 }
@@ -304,5 +296,35 @@ private struct EditorKeyMonitor: NSViewRepresentable {
             if let monitor { NSEvent.removeMonitor(monitor) }
             monitor = nil
         }
+    }
+}
+
+/// プレビューの上に重ねて、クリックとドラッグを受ける層。
+/// 位置は、プレビュー（rect）の左上を原点、幅・高さを 1 として渡す
+struct PreviewHitLayer: View {
+    /// 親の中でのプレビューの位置と大きさ
+    let rect: CGRect
+    var onTap: (CGPoint) -> Void
+    /// start はドラッグを始めた位置、translation は動いた量（ポイント）
+    var onDrag: (_ start: CGPoint, _ translation: CGSize) -> Void
+    var onDragEnd: () -> Void
+
+    var body: some View {
+        // ジェスチャーは .position より前に付ける。あとに付けると、位置がプレビューの左上からではなく
+        // 親の左上から測られて、まわりの余白のぶんだけずれる（縦長のプレビューほど大きくずれる）
+        Color.clear
+            .contentShape(Rectangle())
+            .frame(width: rect.width, height: rect.height)
+            .gesture(SpatialTapGesture().onEnded { value in
+                guard rect.width > 0, rect.height > 0 else { return }
+                onTap(CGPoint(x: value.location.x / rect.width, y: value.location.y / rect.height))
+            })
+            .simultaneousGesture(DragGesture(minimumDistance: 3).onChanged { value in
+                guard rect.width > 0, rect.height > 0 else { return }
+                onDrag(CGPoint(x: value.startLocation.x / rect.width, y: value.startLocation.y / rect.height), value.translation)
+            }.onEnded { _ in
+                onDragEnd()
+            })
+            .position(x: rect.midX, y: rect.midY)
     }
 }
