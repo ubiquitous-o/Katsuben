@@ -308,6 +308,61 @@ final class UISnapshotTests: XCTestCase {
         }
     }
 
+    /// 読み込んだ動画（マウス・キー入力の記録が無い）の編集画面と、読み込みの進行の表示を画像に描き出す
+    func testImportedProjectSnapshots() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard env["KATSUBEN_TEST_UI"] == "1", let outPath = env["KATSUBEN_TEST_OUT"] else {
+            throw XCTSkip("KATSUBEN_TEST_UI と KATSUBEN_TEST_OUT が無い")
+        }
+        let out = URL(fileURLWithPath: outPath)
+        let dir = out.appendingPathComponent("snapshot-imported.katsuben", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        var manifest = ProjectManifest()
+        manifest.name = "imported"
+        manifest.media.width = 1600
+        manifest.media.height = 1000
+        manifest.media.duration = 20
+        manifest.media.micFile = "mic.m4a"
+        manifest.media.imported = true
+        manifest.media.sourceTitle = "imported.mp4"
+        manifest.camera.enabled = false
+        let project = Project(url: dir, manifest: manifest, events: RecordedEvents())
+
+        let before = LanguageSettings.current
+        defer { LanguageSettings.shared.override(before) }
+        for language in [Language.ja, .en] {
+            LanguageSettings.shared.override(language)
+            let model = EditorModel(project: project)
+            XCTAssertTrue(model.lacksInputRecord)
+            XCTAssertFalse(model.hasCursorRecord)
+            // 足したズームは、はじめから中心に固定（カーソルの記録が無いので、追従できない）
+            model.addZoom(at: 5)
+            XCTAssertEqual(model.manifest.zoom.segments.map(\.follow), [false])
+            XCTAssertNotNil(model.selectedZoomIndex)
+
+            let tabs: [InspectorView.Tab] = [.zoom, .input, .camera, .voice]
+            let strip = HStack(alignment: .top, spacing: 0) {
+                ForEach(tabs, id: \.self) { tab in
+                    InspectorView(model: model, tab: tab).frame(width: 330)
+                }
+            }
+            .frame(width: 1320, height: 900)
+            try snapshot(strip, size: CGSize(width: 1320, height: 900), to: out.appendingPathComponent("ui-imported-inspector-\(language.rawValue).png"))
+
+            let sheets = VStack(spacing: 16) {
+                ImportProgressView(name: "画面収録 2026-12-05 22.19.38 とても長い名前の動画ファイル.mov", progress: 0.42, cancel: {})
+                    .background(Color(nsColor: .windowBackgroundColor))
+                ImportProgressView(name: "broken.mp4", progress: 0, error: VideoImportError.noVideo("broken.mp4").localizedDescription, cancel: {})
+                    .background(Color(nsColor: .windowBackgroundColor))
+            }
+            .padding(16)
+            .frame(width: 420, height: 330)
+            try snapshot(sheets, size: CGSize(width: 420, height: 330), to: out.appendingPathComponent("ui-import-progress-\(language.rawValue).png"))
+            model.close()
+        }
+    }
+
     private func snapshot<V: View>(_ view: V, size: CGSize, wait: TimeInterval = 0.4, to url: URL) throws {
         let host = NSHostingView(rootView: view)
         host.frame = CGRect(origin: .zero, size: size)

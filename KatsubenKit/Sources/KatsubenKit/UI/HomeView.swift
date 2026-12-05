@@ -34,7 +34,7 @@ struct HomeView: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 12)
             if app.recents.isEmpty {
-                Text(L("プロジェクトはありません。録画するとここに表示されます。", "No projects yet. Recordings appear here."))
+                Text(L("プロジェクトはありません。録画するか、動画を読み込むと、ここに表示されます。", "No projects yet. Recordings and imported videos appear here."))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 14)
@@ -54,10 +54,19 @@ struct HomeView: View {
                 .listStyle(.sidebar)
             }
             Divider()
-            Button {
-                app.openPanel()
-            } label: {
-                Label(L("プロジェクトを開く…", "Open Project…"), systemImage: "folder")
+            VStack(alignment: .leading, spacing: 10) {
+                Button {
+                    app.openPanel()
+                } label: {
+                    Label(L("プロジェクトを開く…", "Open Project…"), systemImage: "folder")
+                }
+                Button {
+                    app.importPanel()
+                } label: {
+                    Label(L("動画を読み込む…", "Import Video…"), systemImage: "square.and.arrow.down")
+                }
+                .help(L("ほかのアプリで録画した動画（.mov、.mp4）から、プロジェクトを作成します", "Creates a project from a video (.mov or .mp4) recorded with another app"))
+                .disabled(app.importProgress != nil)
             }
             .buttonStyle(.borderless)
             .padding(12)

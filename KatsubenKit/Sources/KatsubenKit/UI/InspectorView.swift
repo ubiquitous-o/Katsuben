@@ -109,11 +109,14 @@ struct InspectorView: View {
             if let index = model.selectedZoomIndex {
                 Section(L("選択中のズーム", "Selected Zoom")) {
                     SliderRow(title: L("倍率", "Scale"), value: $model.manifest.zoom.segments[index].scale, range: 1.1...5) { String(format: "×%.1f", $0) }
-                    Toggle(L("カーソルに追従", "Follow Cursor"), isOn: Binding(
-                        get: { model.manifest.zoom.segments[index].follow },
-                        set: { model.setZoomFollow($0) }
-                    ))
-                    if !model.manifest.zoom.segments[index].follow {
+                    // カーソルの記録が無いプロジェクト（読み込んだ動画など）では、追従できない。切り替えを出さない
+                    if model.hasCursorRecord {
+                        Toggle(L("カーソルに追従", "Follow Cursor"), isOn: Binding(
+                            get: { model.manifest.zoom.segments[index].follow },
+                            set: { model.setZoomFollow($0) }
+                        ))
+                    }
+                    if !model.hasCursorRecord || !model.manifest.zoom.segments[index].follow {
                         SliderRow(title: L("中心 X", "Center X"), value: $model.manifest.zoom.segments[index].centerX, range: 0...1, format: percent)
                         SliderRow(title: L("中心 Y", "Center Y"), value: $model.manifest.zoom.segments[index].centerY, range: 0...1, format: percent)
                     }
@@ -121,7 +124,7 @@ struct InspectorView: View {
                         Text("\(timecode(model.timeMap.output(source: model.manifest.zoom.segments[index].start))) – \(timecode(model.timeMap.output(source: model.manifest.zoom.segments[index].end)))")
                             .monospacedDigit()
                     }
-                    Text(model.manifest.zoom.segments[index].follow
+                    Text(model.hasCursorRecord && model.manifest.zoom.segments[index].follow
                         ? L("ズーム中、表示範囲がカーソルの動きに追従します。プレビューをクリックすると、追従をやめて、その位置を中心に固定します。範囲は、タイムラインでブロックの両端をドラッグして変更します。", "While zoomed, the view follows the cursor. Click the preview to stop following and fix the center at that position. To change the range, drag either edge of the block in the timeline.")
                         : L("プレビューをクリックして中心を指定します。範囲は、タイムラインでブロックの両端をドラッグして変更します。", "Click the preview to set the center. To change the range, drag either edge of the block in the timeline."))
                         .font(.caption)
@@ -138,23 +141,33 @@ struct InspectorView: View {
             Section(L("トランジション", "Transition")) {
                 SliderRow(title: L("所要時間", "Duration"), value: $model.manifest.zoom.transition, range: 0.15...1.5) { String(format: L("%.2f 秒", "%.2f s"), $0) }
             }
-            Section(L("自動ズーム", "Auto Zoom")) {
-                Text(L("クリックした位置と、カーソルを小さく回したり振ったりして示した位置に、ズームを追加します。変更は「自動ズームを再生成」で反映されます。", "Adds zooms where you click and where you point by circling or shaking the cursor. Use Regenerate Auto Zoom to apply changes."))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Toggle(L("クリックした位置", "Where You Click"), isOn: $model.manifest.zoom.auto.onClick)
-                Toggle(L("カーソルで示した位置", "Where You Point with the Cursor"), isOn: $model.manifest.zoom.auto.onWiggle)
-                SliderRow(title: L("保持時間", "Hold Time"), value: $model.manifest.zoom.auto.hold, range: 0.5...5) { String(format: L("%.1f 秒", "%.1f s"), $0) }
-                SliderRow(title: L("倍率", "Scale"), value: $model.manifest.zoom.auto.scale, range: 1.2...4) { String(format: "×%.1f", $0) }
-                HStack {
-                    Button(L("自動ズームを再生成", "Regenerate Auto Zoom")) { model.regenerateAutoZoom() }
-                    Spacer()
-                    Button(L("すべて削除", "Delete All"), role: .destructive) { model.clearZoom() }
-                }
-                if model.events.mouse.isEmpty {
-                    Text(L("この録画にはマウスの記録がありません。", "This recording has no mouse data."))
+            if model.lacksInputRecord {
+                Section(L("自動ズーム", "Auto Zoom")) {
+                    Text(L("読み込んだ動画には、マウスの記録がありません。自動ズームと、カーソルへの追従は使用できません。ズームは、ズームトラックをダブルクリックして追加します。", "Imported videos have no mouse data, so Auto Zoom and Follow Cursor are not available. To add a zoom, double-click the zoom track."))
                         .font(.caption)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(.secondary)
+                    Button(L("すべて削除", "Delete All"), role: .destructive) { model.clearZoom() }
+                        .disabled(model.manifest.zoom.segments.isEmpty)
+                }
+            } else {
+                Section(L("自動ズーム", "Auto Zoom")) {
+                    Text(L("クリックした位置と、カーソルを小さく回したり振ったりして示した位置に、ズームを追加します。変更は「自動ズームを再生成」で反映されます。", "Adds zooms where you click and where you point by circling or shaking the cursor. Use Regenerate Auto Zoom to apply changes."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Toggle(L("クリックした位置", "Where You Click"), isOn: $model.manifest.zoom.auto.onClick)
+                    Toggle(L("カーソルで示した位置", "Where You Point with the Cursor"), isOn: $model.manifest.zoom.auto.onWiggle)
+                    SliderRow(title: L("保持時間", "Hold Time"), value: $model.manifest.zoom.auto.hold, range: 0.5...5) { String(format: L("%.1f 秒", "%.1f s"), $0) }
+                    SliderRow(title: L("倍率", "Scale"), value: $model.manifest.zoom.auto.scale, range: 1.2...4) { String(format: "×%.1f", $0) }
+                    HStack {
+                        Button(L("自動ズームを再生成", "Regenerate Auto Zoom")) { model.regenerateAutoZoom() }
+                        Spacer()
+                        Button(L("すべて削除", "Delete All"), role: .destructive) { model.clearZoom() }
+                    }
+                    if model.events.mouse.isEmpty {
+                        Text(L("この録画にはマウスの記録がありません。", "This recording has no mouse data."))
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
                 }
             }
         }
@@ -162,7 +175,22 @@ struct InspectorView: View {
 
     // MARK: 入力（クリック・キー）
 
+    @ViewBuilder
     private var inputTab: some View {
+        if model.lacksInputRecord {
+            Form {
+                Section {
+                    Text(L("読み込んだ動画には、マウス・キー入力の記録がありません。クリックエフェクト、カーソルのハイライト、マウス操作の表示、キー入力の表示は使用できません。", "Imported videos have no mouse or keystroke data, so the click effect, cursor highlight, mouse actions, and keystrokes cannot be shown."))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        } else {
+            recordedInputTab
+        }
+    }
+
+    private var recordedInputTab: some View {
         Form {
             Section(L("クリック", "Clicks")) {
                 Toggle(L("クリックエフェクトを表示", "Show Click Effect"), isOn: $model.manifest.cursor.showClicks)
@@ -287,7 +315,9 @@ struct InspectorView: View {
                 }
             } else {
                 Section {
-                    Text(L("この録画にはカメラ映像がありません。録画画面でカメラを選択すると、カメラ映像を追加できます。", "This recording has no camera video. Select a camera on the recording screen to add a camera overlay."))
+                    Text(model.manifest.media.isImported
+                        ? L("読み込んだ動画には、カメラ映像がありません。", "Imported videos have no camera video.")
+                        : L("この録画にはカメラ映像がありません。録画画面でカメラを選択すると、カメラ映像を追加できます。", "This recording has no camera video. Select a camera on the recording screen to add a camera overlay."))
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
@@ -413,7 +443,9 @@ struct InspectorView: View {
                         Text(L("音声を解析中…", "Analyzing audio…")).font(.caption).foregroundStyle(.secondary)
                     }
                 } else if !model.hasVoiceForAvatar {
-                    Text(L("この録画にはマイク音声もキャラクター音声もないため、口は動きません。", "This recording has neither microphone audio nor character voice, so the mouth does not move."))
+                    Text(model.manifest.media.isImported
+                        ? L("この動画には音声もキャラクター音声もないため、口は動きません。", "This video has neither audio nor character voice, so the mouth does not move.")
+                        : L("この録画にはマイク音声もキャラクター音声もないため、口は動きません。", "This recording has neither microphone audio nor character voice, so the mouth does not move."))
                         .font(.caption)
                         .foregroundStyle(.orange)
                 }
@@ -684,13 +716,14 @@ struct InspectorView: View {
         Form {
             Section(L("音量", "Volume")) {
                 if model.hasMic {
-                    SliderRow(title: L("マイク", "Microphone"), value: $model.manifest.audio.micVolume, range: 0...2, format: percent)
+                    // 読み込んだ動画の音声は、マイクの音声として持っている
+                    SliderRow(title: model.manifest.media.isImported ? L("動画の音声", "Video Audio") : L("マイク", "Microphone"), value: $model.manifest.audio.micVolume, range: 0...2, format: percent)
                 }
                 if model.manifest.media.hasSystemAudio {
                     SliderRow(title: L("システム音声", "System Audio"), value: $model.manifest.audio.systemVolume, range: 0...2, format: percent)
                 }
                 if !model.hasMic, !model.manifest.media.hasSystemAudio {
-                    Text(L("この録画には音声がありません。", "This recording has no audio.")).foregroundStyle(.secondary)
+                    Text(model.manifest.media.isImported ? L("この動画には音声がありません。", "This video has no audio.") : L("この録画には音声がありません。", "This recording has no audio.")).foregroundStyle(.secondary)
                 }
             }
             Section(L("ナレーション", "Narration")) {
