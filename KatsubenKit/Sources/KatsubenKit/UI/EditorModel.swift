@@ -127,6 +127,11 @@ public final class EditorModel: ObservableObject {
     var sourceTime: Double { timeMap.source(output: currentTime) }
     var hasCamera: Bool { manifest.media.cameraFile != nil }
     var hasMic: Bool { manifest.media.micFile != nil }
+    /// ほかで録画した動画を読み込んだプロジェクトで、マウス・キー入力の記録が無い。
+    /// 自動ズーム、カーソルへの追従、入力の表示は使えない
+    var lacksInputRecord: Bool { manifest.media.isImported && events.isEmpty }
+    /// カーソルの動きの記録があるか。無ければ、ズームはカーソルに追従できない
+    var hasCursorRecord: Bool { !events.mouse.isEmpty }
 
     /// プレビューは重くなりすぎない解像度で描く
     var previewCanvas: CGSize {
@@ -866,7 +871,8 @@ public final class EditorModel: ObservableObject {
         let cursor = events.cursorPosition(at: start)
         let cx = min(max(cursor?.x ?? 0.5, 0), 1)
         let cy = min(max(cursor?.y ?? 0.5, 0), 1)
-        let segment = ZoomSegment(start: start, end: end, scale: manifest.zoom.auto.scale, centerX: cx, centerY: cy, auto: false)
+        // カーソルの記録が無ければ、追従できない。はじめから中心に固定する
+        let segment = ZoomSegment(start: start, end: end, scale: manifest.zoom.auto.scale, centerX: cx, centerY: cy, auto: false, follow: hasCursorRecord)
         beginUndoStep()
         manifest.zoom.segments.append(segment)
         manifest.zoom.segments.sort { $0.start < $1.start }
@@ -938,7 +944,9 @@ public final class EditorModel: ObservableObject {
             audioURL = project.screenURL
             offset = 0
         } else {
-            notice = L("文字起こしの対象となる音声がありません（マイクとシステム音声のどちらも収録されていません）。", "There is no audio to transcribe (neither microphone nor system audio was recorded).")
+            notice = manifest.media.isImported
+                ? L("文字起こしの対象となる音声がありません（読み込んだ動画に音声がありません）。", "There is no audio to transcribe (the imported video has no audio).")
+                : L("文字起こしの対象となる音声がありません（マイクとシステム音声のどちらも収録されていません）。", "There is no audio to transcribe (neither microphone nor system audio was recorded).")
             return
         }
         let model = manifest.captions.model

@@ -33,6 +33,11 @@ public struct RecordedEvents: Codable, Equatable, Sendable {
     public func cursorPosition(at t: Double) -> CGPoint? {
         mouse.position(at: t)
     }
+
+    /// 記録が 1 つも無いか
+    public var isEmpty: Bool {
+        mouse.isEmpty && clicks.isEmpty && keys.isEmpty && scrolls.isEmpty
+    }
 }
 
 extension Array where Element == MouseSample {

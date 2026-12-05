@@ -61,6 +61,19 @@ Choose which keystrokes to record: All Keys, Shortcuts Only, or Off. The default
 > [!WARNING]
 > All Keys also records the text you type and shows it in the video. Choose Shortcuts Only when you will type passwords or other sensitive text.
 
+#### Import an existing video
+
+You can also import a video recorded with another app and edit it as a project.
+
+1. Choose Import Video… on the launch screen, or File > Import Video… (`⌘I`) in the menu.
+2. Select a video file (`.mov`, `.mp4`, or `.m4v`).
+3. A project with the same name as the video is created in `~/Movies/Katsuben/`, and the editor opens.
+
+- The video is copied into the project. The original file is not changed, and the project still opens after you move or delete the original. The picture is copied as is, without recompression (a video with a rotation setting is converted to the correct orientation).
+- The video's audio is handled like recorded audio. You can adjust its volume, transcribe it, replace it with a character voice, and use it to move the avatar's mouth. When a video has more than one audio track, the first track is used.
+- An imported video has no recorded mouse activity or keystrokes. Auto zoom, zooms that follow the cursor, and input overlays (clicks, cursor highlight, mouse actions, keystrokes) are not available. Add zooms manually by double-clicking the zoom track. The canvas, captions, character voices, avatars, timeline editing, and export work the same as for a recording.
+- Videos in formats that macOS cannot play (such as `.mkv` and `.webm`) and copy-protected videos cannot be imported.
+
 ### 2. Edit
 
 The editor consists of a preview, a timeline, and a settings panel. Each tab of the settings panel adjusts the following.
@@ -99,9 +112,9 @@ When the video uses a character voice, the export sheet shows the credit line an
 
 ## Projects
 
-- Recordings and edits are saved automatically as a project (`.katsuben`). The default location is `~/Movies/Katsuben/`.
+- Recordings and edits are saved automatically as a project (`.katsuben`). The default location is `~/Movies/Katsuben/`. Imported videos are saved as projects in the same location.
 - Open a saved project from Recent Projects on the launch screen, or with Open Project… (`⌘O`).
-- A `.katsuben` project is a folder containing the project settings (`project.json`), screen video (`screen.mov`), microphone audio (`mic.m4a`), camera video (`camera.mov`), recorded input (`events.json`), character voices (`voice/`), and the avatar's 3D model and camera motion analysis (`avatar/`). 2D character materials are not included. Back up or move the whole folder.
+- A `.katsuben` project is a folder containing the project settings (`project.json`), screen video (`screen.mov`), microphone audio (`mic.m4a`), camera video (`camera.mov`), recorded input (`events.json`), character voices (`voice/`), and the avatar's 3D model and camera motion analysis (`avatar/`). 2D character materials are not included. In a project made from an imported video, `screen.mov` is the video's picture, `mic.m4a` is the video's audio, and there is no recorded input. Back up or move the whole folder.
 - When you open a project received from someone else, files outside the project folder are never read.
 
 ## Your data

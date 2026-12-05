@@ -40,10 +40,14 @@ public struct MediaInfo: Codable, Equatable, Sendable {
     public var cameraOffset: Double = 0
     public var hasSystemAudio: Bool = false
     public var sourceTitle: String = ""
+    /// ほかで録画した動画を読み込んで作ったプロジェクトなら true。無い（nil）のは、Katsuben で録画したもの。
+    /// 読み込んだ動画には、マウス・キー入力の記録が無い。動画の音声は、マイクの音声（micFile）として持つ
+    public var imported: Bool?
 
     public init() {}
 
     public var size: CGSize { CGSize(width: width, height: height) }
+    public var isImported: Bool { imported == true }
 }
 
 // MARK: - キャンバス（背景・余白）

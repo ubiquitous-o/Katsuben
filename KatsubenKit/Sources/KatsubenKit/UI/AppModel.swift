@@ -9,6 +9,13 @@ public final class AppModel: ObservableObject {
     @Published var recents: [URL] = ProjectStore.recentProjects()
     @Published var errorMessage: String?
     @Published var showLicenses = false
+    /// 動画の読み込みの進行（0...1）。読み込んでいないあいだは nil
+    @Published var importProgress: Double?
+    /// 読み込んでいる動画のファイル名
+    @Published private(set) var importName = ""
+    /// 読み込みに失敗した理由。進行の表示の中で、そのまま見せる
+    @Published var importError: String?
+    private var importTask: Task<Void, Never>?
     let recorder = RecorderModel()
 
     /// アプリに 1 つだけ。シーンが作り直されても状態が消えないよう、ここで持つ
@@ -55,6 +62,64 @@ public final class AppModel: ObservableObject {
         if panel.runModal() == .OK, let url = panel.url {
             open(url)
         }
+    }
+
+    // MARK: 動画の読み込み
+
+    /// 動画ファイルを選んで、プロジェクトとして読み込む
+    func importPanel() {
+        guard importTask == nil else { return }
+        guard !recorder.session.isRecording else {
+            errorMessage = L("録画中は、動画を読み込めません。", "Videos cannot be imported while recording.")
+            return
+        }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = VideoImporter.contentTypes
+        panel.message = L("読み込む動画ファイル（.mov、.mp4）を選択してください。動画はプロジェクトの中にコピーされ、元のファイルは変更されません", "Select a video file (.mov or .mp4) to import. The video is copied into the project, and the original file is not changed")
+        panel.prompt = L("読み込む", "Import")
+        if panel.runModal() == .OK, let url = panel.url {
+            importVideo(url)
+        }
+    }
+
+    /// 動画ファイルから新しいプロジェクトを作り、編集画面で開く
+    func importVideo(_ url: URL) {
+        guard importTask == nil else { return }
+        importName = url.lastPathComponent
+        importError = nil
+        importProgress = 0
+        importTask = Task { [weak self] in
+            do {
+                let project = try await VideoImporter.importVideo(from: url) { value in
+                    Task { @MainActor in
+                        // 終わったあとに届いた値は使わない。進行は戻さない
+                        guard let self, let current = self.importProgress else { return }
+                        self.importProgress = max(current, value)
+                    }
+                }
+                self?.finishImport()
+                self?.open(project)
+            } catch is CancellationError {
+                self?.finishImport()
+            } catch {
+                // 進行の表示を閉じてから別の表示を出すと、出ないことがある。同じ表示の中で理由を見せる
+                self?.importError = error.localizedDescription
+                self?.finishImport()
+            }
+        }
+    }
+
+    /// 読み込みを途中でやめる。作りかけのプロジェクトは残らない
+    func cancelImport() {
+        importTask?.cancel()
+    }
+
+    private func finishImport() {
+        importTask = nil
+        importProgress = nil
     }
 
     /// 取り消す・やり直す。文字の入力中は入力欄のものを、それ以外は編集内容を対象にする
@@ -104,6 +169,12 @@ struct RootView: View {
             Text(app.recorder.errorMessage ?? "")
         }
         .sheet(isPresented: $app.showLicenses) { LicensesView() }
+        .sheet(isPresented: Binding(get: { app.importProgress != nil || app.importError != nil }, set: { _ in })) {
+            ImportProgressView(
+                name: app.importName, progress: app.importProgress ?? 0, error: app.importError,
+                cancel: { app.cancelImport() }, dismiss: { app.importError = nil }
+            )
+        }
         .onOpenURL { url in
             // Finder などから渡されるのは .katsuben のプロジェクトだけ
             if url.isFileURL, url.pathExtension.lowercased() == Project.fileExtension { app.open(url) }
@@ -135,6 +206,9 @@ public struct KatsubenScene: Scene {
                     .disabled(app.editor == nil)
                 Button(L("プロジェクトを開く…", "Open Project…")) { app.openPanel() }
                     .keyboardShortcut("o")
+                Button(L("動画を読み込む…", "Import Video…")) { app.importPanel() }
+                    .keyboardShortcut("i")
+                    .disabled(app.importProgress != nil || app.importError != nil)
                 Divider()
                 Button(L("録画を停止", "Stop Recording")) { Task { await app.recorder.stop() } }
                     .keyboardShortcut(".")
@@ -160,6 +234,56 @@ public struct KatsubenScene: Scene {
                 .environmentObject(language)
                 .id(language.resolved)
         }
+    }
+}
+
+/// 動画の読み込みの進行。読み込みが終わるまで、ウィンドウの上に出す
+struct ImportProgressView: View {
+    let name: String
+    let progress: Double
+    /// 失敗した理由。失敗していなければ nil
+    var error: String?
+    let cancel: () -> Void
+    var dismiss: () -> Void = {}
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let error {
+                Text(L("動画を読み込めませんでした", "Could Not Import the Video")).font(.headline)
+                Text(error)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                HStack {
+                    Spacer()
+                    Button("OK", action: dismiss)
+                        .keyboardShortcut(.defaultAction)
+                }
+            } else {
+                Text(L("動画を読み込み中…", "Importing Video…")).font(.headline)
+                Text(name)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                HStack(spacing: 10) {
+                    ProgressView(value: min(max(progress, 0), 1))
+                    Text(percent(min(max(progress, 0), 1)))
+                        .font(.callout.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .frame(width: 44, alignment: .trailing)
+                }
+                HStack {
+                    Spacer()
+                    Button(L("キャンセル", "Cancel"), role: .cancel, action: cancel)
+                        .keyboardShortcut(.cancelAction)
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 380)
+        .interactiveDismissDisabled()
     }
 }
 
