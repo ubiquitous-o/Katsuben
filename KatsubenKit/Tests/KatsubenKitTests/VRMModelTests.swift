@@ -567,11 +567,11 @@ final class VRMModelTests: XCTestCase {
 
     /// ライトの明るさ。下げるとモデルが暗くなり、上げると明るくなる。形（透明な所）は変わらない
     func testLightBrightness() async throws {
-        XCTAssertEqual(AvatarSettings().light, 1)
+        XCTAssertEqual(AvatarSettings().light, 0.8)
         XCTAssertEqual(AvatarModelRequest(time: 0, width: 10, height: 10, zoom: 0, mouth: 0, blink: 0, hop: 0, talk: 0, motion: 0).light, 1)
-        // 以前のプロジェクト（項目が無い）は標準の明るさ。範囲の外の値は、範囲に収める
+        // アバターを出している以前のプロジェクト（項目が無い）は標準の明るさ。範囲の外の値は、範囲に収める
         func decoded(_ json: String) throws -> AvatarSettings { try JSONDecoder().decode(AvatarSettings.self, from: Data(json.utf8)) }
-        XCTAssertEqual(try decoded("{}").light, 1)
+        XCTAssertEqual(try decoded(#"{"enabled":true}"#).light, 1)
         XCTAssertEqual(try decoded(#"{"light":0.6}"#).light, 0.6)
         XCTAssertEqual(try decoded(#"{"light":0}"#).light, AvatarSettings.lightRange.lowerBound)
         XCTAssertEqual(try decoded(#"{"light":99}"#).light, AvatarSettings.lightRange.upperBound)

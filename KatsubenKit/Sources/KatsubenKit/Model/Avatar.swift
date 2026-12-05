@@ -108,6 +108,64 @@ public enum AvatarMotionMode: String, Codable, CaseIterable, Sendable {
     }
 }
 
+/// アバターを置く場所と大きさ。種類（キャラ素材・3D モデル）ごとに、別々に持つ。
+/// 絵のまわりの余白が種類で違うので、同じ値では同じ見え方にならない
+public struct AvatarPlacement: Encodable, Equatable, Sendable {
+    public var anchor: OverlayAnchor
+    /// キャンバス短辺に対する高さの割合
+    public var size: Double
+    /// キャンバス短辺に対する、左右の端からの距離の割合（負の値で画面の外へ出せる）
+    public var marginX: Double
+    /// キャンバス短辺に対する、上下の端からの距離の割合（負の値で画面の外へ出せる）
+    public var marginY: Double
+    public var mirrored: Bool
+
+    public init(anchor: OverlayAnchor, size: Double, marginX: Double, marginY: Double, mirrored: Bool = false) {
+        self.anchor = anchor
+        self.size = size
+        self.marginX = marginX
+        self.marginY = marginY
+        self.mirrored = mirrored
+    }
+
+    /// 種類ごとの、はじめの値
+    public static func initial(for kind: AvatarKind) -> AvatarPlacement {
+        switch kind {
+        case .character: AvatarPlacement(anchor: .bottomRight, size: 0.40, marginX: -0.01, marginY: -0.05)
+        case .vrm: AvatarPlacement(anchor: .bottomRight, size: 0.38, marginX: -0.03, marginY: -0.01)
+        }
+    }
+
+    /// 種類ごとに分ける前の、はじめの値。以前のプロジェクトが、手を付けていないままかを見分けるのに使う
+    static let former = AvatarPlacement(anchor: .bottomRight, size: 0.34, marginX: 0.03, marginY: 0.02)
+
+    enum CodingKeys: String, CodingKey {
+        case anchor, size, marginX, marginY, mirrored
+    }
+
+    /// 無い項目は fallback の値にする。数値は範囲に収める
+    init<Key: CodingKey>(from c: KeyedDecodingContainer<Key>, keys: (anchor: Key, size: Key, marginX: Key, marginY: Key, mirrored: Key), fallback: AvatarPlacement) throws {
+        func number(_ key: Key, _ fallback: Double, _ range: ClosedRange<Double>) throws -> Double {
+            guard let value = try c.decodeIfPresent(Double.self, forKey: key), value.isFinite else { return fallback }
+            return min(max(value, range.lowerBound), range.upperBound)
+        }
+        anchor = try c.decodeIfPresent(OverlayAnchor.self, forKey: keys.anchor) ?? fallback.anchor
+        size = try number(keys.size, fallback.size, 0.02...2)
+        marginX = try number(keys.marginX, fallback.marginX, -2...2)
+        marginY = try number(keys.marginY, fallback.marginY, -2...2)
+        mirrored = try c.decodeIfPresent(Bool.self, forKey: keys.mirrored) ?? fallback.mirrored
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(anchor, forKey: .anchor)
+        try c.encode(size, forKey: .size)
+        try c.encode(marginX, forKey: .marginX)
+        try c.encode(marginY, forKey: .marginY)
+        try c.encode(mirrored, forKey: .mirrored)
+    }
+}
+
 public struct AvatarSettings: Codable, Equatable, Sendable {
     /// 入れると、カメラ映像の代わりにアバターを出す
     public var enabled: Bool = false
@@ -130,21 +188,48 @@ public struct AvatarSettings: Codable, Equatable, Sendable {
     /// 3D モデルの作者が求めているクレジット表記。モデルを読み込んだときに、モデルの中の利用条件から入れる
     public var credit: String?
     /// 3D モデルの寄り具合（0...1）。0 は全身、0.5 は腰から上、0.75 は胸から上、1 は顔
-    public var zoom: Double = 0.5
-    /// 3D モデルの向き（ラジアン）。yaw は画面の右を向くと正、pitch は上から見下ろすと正
-    public var yaw: Double = 0
-    public var pitch: Double = 0
+    public var zoom: Double = 0.34
+    /// 3D モデルの向き（ラジアン）。yaw は画面の右を向くと正、pitch は上から見下ろすと正。
+    /// はじめは、少し斜め（左右 -23°、上下 +4°）
+    public var yaw: Double = -23 * Double.pi / 180
+    public var pitch: Double = 4 * Double.pi / 180
     /// 3D モデルに当てるライトの明るさ。1 が標準。下げると、白っぽいモデルの白飛びが収まる
-    public var light: Double = 1
+    public var light: Double = 0.8
     public static let lightRange: ClosedRange<Double> = 0.3...1.5
-    public var anchor: OverlayAnchor = .bottomRight
+    /// 置く場所と大きさ。種類ごとに持ち、種類を切り替えると、その種類の値になる
+    public var characterPlacement = AvatarPlacement.initial(for: .character)
+    public var vrmPlacement = AvatarPlacement.initial(for: .vrm)
+
+    /// いまの種類の、置く場所と大きさ
+    public var placement: AvatarPlacement {
+        get { kind == .vrm ? vrmPlacement : characterPlacement }
+        set {
+            if kind == .vrm { vrmPlacement = newValue } else { characterPlacement = newValue }
+        }
+    }
+    public var anchor: OverlayAnchor {
+        get { placement.anchor }
+        set { placement.anchor = newValue }
+    }
     /// キャンバス短辺に対する高さの割合
-    public var size: Double = 0.34
+    public var size: Double {
+        get { placement.size }
+        set { placement.size = newValue }
+    }
     /// キャンバス短辺に対する、左右の端からの距離の割合（負の値で画面の外へ出せる）
-    public var marginX: Double = 0.03
+    public var marginX: Double {
+        get { placement.marginX }
+        set { placement.marginX = newValue }
+    }
     /// キャンバス短辺に対する、上下の端からの距離の割合（負の値で画面の外へ出せる）
-    public var marginY: Double = 0.02
-    public var mirrored: Bool = false
+    public var marginY: Double {
+        get { placement.marginY }
+        set { placement.marginY = newValue }
+    }
+    public var mirrored: Bool {
+        get { placement.mirrored }
+        set { placement.mirrored = newValue }
+    }
     /// 口の感度（0...1）。大きいほど、小さな声でも口が開く
     public var sensitivity: Double = 0.5
     /// 体の動きの感度（0...1）。カメラ映像から動かすときは、映像の人の動きをどれだけ大きく写すか。
@@ -164,7 +249,7 @@ public struct AvatarSettings: Codable, Equatable, Sendable {
     public init() {}
 
     enum CodingKeys: String, CodingKey {
-        case enabled, kind, stamp, character, parts, talkingBody, moodParts, model, sample, credit, framing, zoom, yaw, pitch, light, anchor, size, marginX, marginY, mirrored, sensitivity, motion, motionMode
+        case enabled, kind, stamp, character, parts, talkingBody, moodParts, model, sample, credit, framing, zoom, yaw, pitch, light, characterPlacement, vrmPlacement, anchor, size, marginX, marginY, mirrored, sensitivity, motion, motionMode
     }
 
     /// 無い項目は既定値にする。項目が増えても、以前のプロジェクトを読める
@@ -181,22 +266,44 @@ public struct AvatarSettings: Codable, Equatable, Sendable {
         model = try c.decodeIfPresent(String.self, forKey: .model)
         sample = try c.decodeIfPresent(String.self, forKey: .sample)
         credit = try c.decodeIfPresent(String.self, forKey: .credit)
-        anchor = try c.decodeIfPresent(OverlayAnchor.self, forKey: .anchor) ?? d.anchor
         // 数値は範囲に収める。手で書き換えたファイルの極端な値で、描画が壊れないようにする
         func number(_ key: CodingKeys, _ fallback: Double, _ range: ClosedRange<Double>) throws -> Double {
             guard let value = try c.decodeIfPresent(Double.self, forKey: key), value.isFinite else { return fallback }
             return min(max(value, range.lowerBound), range.upperBound)
         }
+        // 置く場所と大きさを種類ごとに分ける前のプロジェクトか。
+        // そのプロジェクトでは、無い項目は、そのころのはじめの値（正面・標準の明るさなど）として読む
+        let current = c.contains(.characterPlacement) || c.contains(.vrmPlacement)
         // 寄り具合が無ければ、以前の選び方（胸から上・腰から上・全身）から決める
         let legacy = try c.decodeIfPresent(AvatarFraming.self, forKey: .framing)?.zoom
-        zoom = try number(.zoom, legacy ?? d.zoom, 0...1)
-        yaw = try number(.yaw, d.yaw, -Double.pi...Double.pi)
-        pitch = try number(.pitch, d.pitch, -Self.pitchLimit...Self.pitchLimit)
-        light = try number(.light, d.light, Self.lightRange)
-        size = try number(.size, d.size, 0.02...2)
-        marginX = try number(.marginX, d.marginX, -2...2)
-        marginY = try number(.marginY, d.marginY, -2...2)
-        mirrored = try c.decodeIfPresent(Bool.self, forKey: .mirrored) ?? d.mirrored
+        zoom = try number(.zoom, legacy ?? (current ? d.zoom : Self.former.zoom), 0...1)
+        yaw = try number(.yaw, current ? d.yaw : Self.former.yaw, -Double.pi...Double.pi)
+        pitch = try number(.pitch, current ? d.pitch : Self.former.pitch, -Self.pitchLimit...Self.pitchLimit)
+        light = try number(.light, current ? d.light : Self.former.light, Self.lightRange)
+        if current {
+            func stored(_ key: CodingKeys, _ kind: AvatarKind) throws -> AvatarPlacement {
+                guard c.contains(key) else { return .initial(for: kind) }
+                let nested = try c.nestedContainer(keyedBy: AvatarPlacement.CodingKeys.self, forKey: key)
+                return try AvatarPlacement(from: nested, keys: (.anchor, .size, .marginX, .marginY, .mirrored), fallback: .initial(for: kind))
+            }
+            characterPlacement = try stored(.characterPlacement, .character)
+            vrmPlacement = try stored(.vrmPlacement, .vrm)
+        } else {
+            // 置く場所と大きさは 1 組だけ。選んでいる種類の値として読む
+            let stored = try AvatarPlacement(from: c, keys: (.anchor, .size, .marginX, .marginY, .mirrored), fallback: .former)
+            // アバターを出しておらず、どの値もそのころのはじめの値のままなら、手を付けていないプロジェクト。
+            // いまのはじめの値にする。出しているか、値を変えてあれば、保存してある値をそのまま使う
+            let untouched = !enabled && legacy == nil && stored == .former
+                && zoom == Self.former.zoom && yaw == Self.former.yaw && pitch == Self.former.pitch && light == Self.former.light
+            if untouched {
+                zoom = d.zoom
+                yaw = d.yaw
+                pitch = d.pitch
+                light = d.light
+            } else {
+                placement = stored
+            }
+        }
         sensitivity = try number(.sensitivity, d.sensitivity, 0...1)
         motion = try number(.motion, d.motion, 0...1)
         motionMode = try c.decodeIfPresent(AvatarMotionMode.self, forKey: .motionMode) ?? d.motionMode
@@ -219,11 +326,8 @@ public struct AvatarSettings: Codable, Equatable, Sendable {
         try c.encode(yaw, forKey: .yaw)
         try c.encode(pitch, forKey: .pitch)
         try c.encode(light, forKey: .light)
-        try c.encode(anchor, forKey: .anchor)
-        try c.encode(size, forKey: .size)
-        try c.encode(marginX, forKey: .marginX)
-        try c.encode(marginY, forKey: .marginY)
-        try c.encode(mirrored, forKey: .mirrored)
+        try c.encode(characterPlacement, forKey: .characterPlacement)
+        try c.encode(vrmPlacement, forKey: .vrmPlacement)
         try c.encode(sensitivity, forKey: .sensitivity)
         try c.encode(motion, forKey: .motion)
         try c.encode(motionMode, forKey: .motionMode)
@@ -231,6 +335,9 @@ public struct AvatarSettings: Codable, Equatable, Sendable {
 
     /// 上下に傾けられる角度の上限（ラジアン）
     public static let pitchLimit = 0.6
+
+    /// 置く場所と大きさを種類ごとに分ける前の、3D モデルのはじめの値（腰から上・正面・標準の明るさ）
+    static let former = (zoom: 0.5, yaw: 0.0, pitch: 0.0, light: 1.0)
 
     /// 3D モデルの絵の、高さに対する幅の割合。全身は細く、寄るほど正方形に近づける
     public static func aspect(zoom: Double) -> Double {

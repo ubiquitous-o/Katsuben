@@ -252,6 +252,8 @@ final class AvatarTests: XCTestCase {
         manifest.canvas.background = .solid
         manifest.canvas.colorA = RGBA(0, 0, 1)
         manifest.avatar.enabled = true
+        // 置く場所と大きさは、決め打ちにする（高さ 34%、左右 3%、上下 2%）
+        manifest.avatar.characterPlacement = .former
         // 絵を動かさない（カメラ映像から動かす設定で、感度を 0 に。カメラ映像は無い）
         manifest.avatar.motionMode = .camera
         manifest.avatar.motion = 0
@@ -622,6 +624,8 @@ final class AvatarTests: XCTestCase {
         manifest.canvas.colorA = RGBA(0, 0, 1)
         manifest.avatar.enabled = true
         manifest.avatar.kind = .vrm
+        // 置く場所と大きさは、決め打ちにする（高さ 34%、左右 3%、上下 2%）
+        manifest.avatar.vrmPlacement = .former
         manifest.avatar.zoom = 0
         manifest.avatar.marginY = 0
         let renderer = FrameRenderer()
@@ -710,6 +714,7 @@ final class AvatarTests: XCTestCase {
         manifest.canvas.background = .solid
         manifest.canvas.colorA = RGBA(0, 0, 1)
         manifest.avatar.enabled = true
+        manifest.avatar.characterPlacement = .former
         manifest.avatar.marginY = 0
         manifest.avatar.motion = 1
         manifest.avatar.kind = .character
@@ -796,6 +801,76 @@ final class AvatarTests: XCTestCase {
         XCTAssertGreaterThan(c.r, 240, "反転では左へ")
     }
 
+    /// はじめの値は、種類ごとに決まっている。置く場所と大きさは、種類ごとに別々に覚える
+    func testAvatarPlacementByKind() throws {
+        var settings = AvatarSettings()
+        // キャラ素材：右下、大きさ 40%、左右マージン -1%、上下マージン -5%
+        XCTAssertEqual(settings.kind, .character)
+        XCTAssertEqual(settings.placement, AvatarPlacement(anchor: .bottomRight, size: 0.40, marginX: -0.01, marginY: -0.05, mirrored: false))
+        // 3D モデル：右下、大きさ 38%、左右マージン -3%、上下マージン -1%。
+        // 表示範囲 34%、向きは左右 -23°・上下 +4°、ライトの明るさ 80%
+        settings.kind = .vrm
+        XCTAssertEqual(settings.placement, AvatarPlacement(anchor: .bottomRight, size: 0.38, marginX: -0.03, marginY: -0.01, mirrored: false))
+        XCTAssertEqual(settings.size, 0.38)
+        XCTAssertEqual(settings.marginX, -0.03)
+        XCTAssertEqual(settings.marginY, -0.01)
+        XCTAssertEqual(settings.zoom, 0.34)
+        XCTAssertEqual((settings.yaw * 180 / .pi).rounded(), -23)
+        XCTAssertEqual((settings.pitch * 180 / .pi).rounded(), 4)
+        XCTAssertEqual(settings.light, 0.8)
+
+        // 片方の種類で変えた値は、もう片方に移らない。種類を戻すと、変えた値が残っている
+        settings.size = 0.6
+        settings.anchor = .topLeft
+        settings.mirrored = true
+        settings.kind = .character
+        XCTAssertEqual(settings.size, 0.40)
+        XCTAssertEqual(settings.anchor, .bottomRight)
+        XCTAssertFalse(settings.mirrored)
+        settings.marginX = 0.1
+        settings.kind = .vrm
+        XCTAssertEqual(settings.size, 0.6)
+        XCTAssertEqual(settings.anchor, .topLeft)
+        XCTAssertTrue(settings.mirrored)
+        XCTAssertEqual(settings.marginX, -0.03)
+        XCTAssertEqual(settings.characterPlacement.marginX, 0.1)
+        // 保存して読み直せる
+        XCTAssertEqual(try JSONDecoder().decode(AvatarSettings.self, from: JSONEncoder().encode(settings)), settings)
+
+        func decoded(_ json: String) throws -> AvatarSettings { try JSONDecoder().decode(AvatarSettings.self, from: Data(json.utf8)) }
+        // いまの形式で、片方の種類の値しか無くても読める。無い項目は、その種類のはじめの値
+        let half = try decoded(#"{"kind":"vrm","vrmPlacement":{"size":0.5,"marginY":1e300}}"#)
+        XCTAssertEqual(half.size, 0.5)
+        XCTAssertEqual(half.marginX, -0.03)
+        XCTAssertEqual(half.marginY, 2, "極端な値は範囲に収める")
+        XCTAssertEqual(half.characterPlacement, .initial(for: .character))
+        XCTAssertEqual(half.zoom, 0.34)
+
+        // 以前のプロジェクト（置く場所と大きさが 1 組）。そのころのはじめの値は、高さ 34%、左右 3%、上下 2%、腰から上、正面、ライト 100%
+        let former = #""zoom":0.5,"yaw":0,"pitch":0,"light":1,"anchor":"bottomRight","size":0.34,"marginX":0.03,"marginY":0.02,"mirrored":false"#
+        // アバターを出しているもの：見え方を変えない。選んでいない種類は、いまのはじめの値
+        let shown = try decoded("{\"enabled\":true,\"kind\":\"vrm\",\(former)}")
+        XCTAssertEqual(shown.vrmPlacement, .former)
+        XCTAssertEqual(shown.zoom, 0.5)
+        XCTAssertEqual(shown.yaw, 0)
+        XCTAssertEqual(shown.pitch, 0)
+        XCTAssertEqual(shown.light, 1)
+        XCTAssertEqual(shown.characterPlacement, .initial(for: .character))
+        // アバターを出していて、項目が無いもの：そのころのはじめの値として読む
+        let sparse = try decoded(#"{"enabled":true,"kind":"character"}"#)
+        XCTAssertEqual(sparse.characterPlacement, .former)
+        XCTAssertEqual(sparse.light, 1)
+        // アバターを出しておらず、値もそのころのはじめの値のまま：手を付けていないので、いまのはじめの値にする
+        XCTAssertEqual(try decoded("{\"enabled\":false,\"kind\":\"character\",\(former)}"), AvatarSettings())
+        XCTAssertEqual(try decoded("{}"), AvatarSettings())
+        // アバターを出していなくても、値を変えてあれば、保存してある値をそのまま使う
+        let adjusted = try decoded("{\"enabled\":false,\"kind\":\"character\",\(former.replacingOccurrences(of: "0.34", with: "0.5"))}")
+        XCTAssertEqual(adjusted.characterPlacement, AvatarPlacement(anchor: .bottomRight, size: 0.5, marginX: 0.03, marginY: 0.02))
+        XCTAssertEqual(adjusted.zoom, 0.5)
+        XCTAssertEqual(adjusted.light, 1)
+        XCTAssertEqual(adjusted.vrmPlacement, .initial(for: .vrm))
+    }
+
     func testAvatarSettingsStorage() throws {
         // 既定では出さない
         XCTAssertFalse(ProjectManifest().avatar.enabled)
@@ -855,7 +930,7 @@ final class AvatarTests: XCTestCase {
         XCTAssertEqual(try decoded(["kind": "vrm", "framing": "upperBody"]).zoom, 0.5)
         XCTAssertEqual(try decoded(["kind": "vrm", "framing": "bust"]).zoom, 0.75)
         XCTAssertEqual(try decoded(["kind": "vrm", "framing": "fullBody", "zoom": 0.9]).zoom, 0.9)
-        XCTAssertEqual(try decoded(["kind": "vrm"]).zoom, 0.5)
+        XCTAssertEqual(try decoded(["enabled": true, "kind": "vrm"]).zoom, 0.5)
         // 極端な値は範囲に収める（手で書き換えたファイルで、描画が壊れないように）
         let extreme = try decoded(["enabled": true, "size": 1e300, "marginX": -1e300, "motion": 50, "zoom": 7, "yaw": 100, "pitch": -100])
         XCTAssertEqual(extreme.size, 2)
