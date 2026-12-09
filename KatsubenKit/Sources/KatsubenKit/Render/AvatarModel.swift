@@ -1,3 +1,4 @@
+import AppKit
 import CoreImage
 import Foundation
 @preconcurrency import Metal
@@ -50,6 +51,8 @@ public final class AvatarModel: AvatarModelSource, @unchecked Sendable {
     public let info: AvatarModelInfo
     /// モデルの寸法。映す範囲と、余白を決めるのに使う
     public let geometry: AvatarModelGeometry
+    /// 腕の寸法。手もとの動きで、手を置く場所を決めるのに使う
+    public let arms: AvatarArmGeometry
     private let stage: AvatarStage
 
     @MainActor
@@ -65,12 +68,13 @@ public final class AvatarModel: AvatarModelSource, @unchecked Sendable {
         let loader = try VRMEntityLoader(withData: GLBRepair.aligned(data), rootDirectory: rootDirectory, maxTextureDimension: 2048)
         let entity = try await loader.loadEntity()
         let stage = try AvatarStage(entity: entity, device: device)
-        return AvatarModel(info: Self.info(of: loader.vrm), geometry: stage.geometry, stage: stage)
+        return AvatarModel(info: Self.info(of: loader.vrm), geometry: stage.geometry, arms: stage.arms, stage: stage)
     }
 
-    private init(info: AvatarModelInfo, geometry: AvatarModelGeometry, stage: AvatarStage) {
+    private init(info: AvatarModelInfo, geometry: AvatarModelGeometry, arms: AvatarArmGeometry, stage: AvatarStage) {
         self.info = info
         self.geometry = geometry
+        self.arms = arms
         self.stage = stage
     }
 
@@ -265,6 +269,12 @@ private final class AvatarStage {
         var isProcedural: Bool
     }
     private var gestureBones: [GestureBone] = []
+    /// 指の骨があるか（左・右）。無い側は、手もとの動きで、手首を大きめに動かす
+    private var fingered = (left: false, right: false)
+    /// 小道具（キーボード・ゲームコントローラー）。使うときに作る
+    private var props: [AvatarActivity: Entity] = [:]
+    /// 小道具の部品と、その色（ライトの明るさが標準のときの色）
+    private var propParts: [(part: ModelEntity, color: SIMD3<Float>)] = []
 
     // 体の寸法（映す範囲を決めるのに使う）
     private let floor: Float
@@ -275,6 +285,8 @@ private final class AvatarStage {
     private let centerX: Float
     /// 映す範囲と余白を決める寸法
     let geometry: AvatarModelGeometry
+    /// 腕の寸法
+    let arms: AvatarArmGeometry
 
     private var jobs: [Job] = []
     private var busy = false
@@ -354,6 +366,8 @@ private final class AvatarStage {
         // まず、読み込んだときの姿勢での端（体・髪・耳・尾）。向きを変えると、奥行きも横に出る
         var reachSide = max(bounds.max.x - centerX, centerX - bounds.min.x, abs(bounds.max.z), abs(bounds.min.z))
         var reachTop = bounds.max.y
+        // 腕の寸法（左右の平均）。手もとの動きで使う
+        var upperArm: [Float] = [], lowerArm: [Float] = [], handLength: [Float] = []
         for (upper, lower, hand) in [(HumanoidBone.leftUpperArm, HumanoidBone.leftLowerArm, HumanoidBone.leftHand), (.rightUpperArm, .rightLowerArm, .rightHand)] {
             guard let a = entity.humanoid.node(for: upper)?.position(relativeTo: nil),
                   let b = entity.humanoid.node(for: lower)?.position(relativeTo: nil)
@@ -367,6 +381,41 @@ private final class AvatarStage {
             // 腕を真横・真上に伸ばしたときの指先
             reachSide = max(reachSide, abs(a.x - centerX) + arm + tip)
             reachTop = max(reachTop, a.y + arm + tip)
+            upperArm.append(simd_length(b - a))
+            lowerArm.append(simd_length(c - b))
+            // 手の長さは、中指の骨をたどって測る（先の骨の長さは、その手前と同じとみなす）。指の骨が無ければ、上の見積もり
+            let middle: [HumanoidBone] = hand == .leftHand
+                ? [.leftMiddleProximal, .leftMiddleIntermediate, .leftMiddleDistal]
+                : [.rightMiddleProximal, .rightMiddleIntermediate, .rightMiddleDistal]
+            let joints = middle.compactMap { entity.humanoid.node(for: $0)?.position(relativeTo: nil) }
+            if joints.count == middle.count, entity.humanoid.node(for: hand) != nil {
+                handLength.append(simd_length(joints[0] - c) + simd_length(joints[1] - joints[0]) + simd_length(joints[2] - joints[1]) * 2)
+            } else {
+                handLength.append(tip)
+            }
+        }
+        func average(_ values: [Float]) -> Float { values.isEmpty ? 0 : values.reduce(0, +) / Float(values.count) }
+        // 測れなかった所があれば、人の体のおおよその寸法を、身長に合わせて使う
+        var measured = AvatarArmGeometry(shoulder: shoulderWidth / 2, upper: average(upperArm), lower: average(lowerArm), hand: average(handLength))
+        if measured.isMeasured {
+            // 体の前面の位置。体が厚いモデルで、手と小道具を体の前に出すために測る
+            if let a = entity.humanoid.node(for: .leftUpperArm)?.position(relativeTo: nil),
+               let b = entity.humanoid.node(for: .rightUpperArm)?.position(relativeTo: nil) {
+                let arm = measured.upper + measured.lower
+                measured.front = Self.bodyFront(
+                    of: entity, center: (a + b) / 2, side: side, up: up, front: front,
+                    halfWidth: measured.shoulder * 0.95, bottom: -(arm + measured.hand), top: arm * 0.2, tolerance: height * 0.08
+                )
+            }
+            measured.body = max(top - hips, 0)
+            arms = measured.resolved
+            // 体の前に出した小道具が、表示範囲の外の余白に収まるように
+            let ahead = arms.front.depths.max() ?? 0
+            if ahead > 0 { reachSide = max(reachSide, ahead + arms.propUnit * AvatarHandMotion.keyboardSize * 1.2) }
+        } else {
+            let scale = height / 1.6
+            let standard = AvatarArmGeometry.standard
+            arms = AvatarArmGeometry(shoulder: standard.shoulder * scale, upper: standard.upper * scale, lower: standard.lower * scale, hand: standard.hand * scale)
         }
         // 体のゆれ、弾み、髪や服のゆれのぶんの、ゆとり
         geometry = AvatarModelGeometry(
@@ -423,7 +472,82 @@ private final class AvatarStage {
                 if simd_dot(direction, flat) < 0.99 { correction = simd_quatf(from: direction, to: flat) }
             }
             gestureBones.append(GestureBone(bone: bone, humanoid: humanoid, folded: folded, correction: correction, isProcedural: moving.contains(humanoid)))
+            // 親指だけのモデルは、指が無いものとして扱う（打鍵は、ほかの 4 本の指で見せるので）
+            if bone.isFinger, !bone.rawValue.contains("Thumb") {
+                if bone.isLeft == true { fingered.left = true } else { fingered.right = true }
+            }
         }
+    }
+
+    /// 体の前面の位置を、形の頂点から測る。center（両肩のまんなか）から見て、横が halfWidth の内側（腕を除く）の頂点について、
+    /// 高さ bottom...top を区切り、区切りごとに、いちばん前の位置を取る。読み込んだときの姿勢で測る。
+    /// 頂点の位置を確かめられない形があれば、測らない（.none）
+    private static func bodyFront(
+        of entity: Entity, center: SIMD3<Float>, side: SIMD3<Float>, up: SIMD3<Float>, front: SIMD3<Float>,
+        halfWidth: Float, bottom: Float, top: Float, tolerance: Float
+    ) -> AvatarBodyFront {
+        let count = 32
+        let step = (top - bottom) / Float(count)
+        guard step.isFinite, step > 1e-5, halfWidth.isFinite, halfWidth > 0 else { return .none }
+        var depths = [Float](repeating: 0, count: count)
+        var stack: [Entity] = [entity]
+        while let item = stack.popLast() {
+            stack.append(contentsOf: item.children)
+            guard let model = item.components[ModelComponent.self] else { continue }
+            let contents = model.mesh.contents
+            var points: [SIMD3<Float>] = []
+            for instance in contents.instances {
+                guard let shape = contents.models.first(where: { $0.id == instance.model }) else { continue }
+                let placed = instance.transform
+                for part in shape.parts {
+                    for p in part.positions.elements {
+                        let q = placed * SIMD4(p, 1)
+                        points.append(SIMD3(q.x, q.y, q.z))
+                    }
+                }
+            }
+            guard !points.isEmpty else { continue }
+            // 頂点の位置の決まり方は 2 通り：その部品の位置と向きを掛ける（骨に付かない形）か、そのまま（骨に付く形）。
+            // 部品の見た目の範囲に合うほうを使う
+            let world = item.transformMatrix(relativeTo: nil)
+            var low = [SIMD3<Float>](repeating: SIMD3(repeating: .greatestFiniteMagnitude), count: 2)
+            var high = [SIMD3<Float>](repeating: SIMD3(repeating: -.greatestFiniteMagnitude), count: 2)
+            for p in points {
+                let q = world * SIMD4(p, 1)
+                let moved = SIMD3(q.x, q.y, q.z)
+                low[0] = simd_min(low[0], moved)
+                high[0] = simd_max(high[0], moved)
+                low[1] = simd_min(low[1], p)
+                high[1] = simd_max(high[1], p)
+            }
+            let seen = item.visualBounds(recursive: false, relativeTo: nil)
+            let errors = (0..<2).map { max(simd_reduce_max(simd_abs(low[$0] - seen.min)), simd_reduce_max(simd_abs(high[$0] - seen.max))) }
+            let moved = errors[0] <= errors[1]
+            guard let error = errors.min(), error.isFinite, error <= tolerance else { return .none }
+            for p in points {
+                var position = p
+                if moved {
+                    let q = world * SIMD4(p, 1)
+                    position = SIMD3(q.x, q.y, q.z)
+                }
+                let offset = position - center
+                guard abs(simd_dot(offset, side)) <= halfWidth else { continue }
+                let slot = ((simd_dot(offset, up) - bottom) / step).rounded(.down)
+                guard slot >= 0, slot < Float(count) else { continue }
+                depths[Int(slot)] = max(depths[Int(slot)], simd_dot(offset, front))
+            }
+        }
+        // 面の大きい形では、頂点の無い区切りができる。上下の区切りの値から埋める
+        var filled: Int?
+        for i in 0..<count where depths[i] > 0 {
+            if let from = filled, i - from > 1 {
+                for j in (from + 1)..<i {
+                    depths[j] = depths[from] + (depths[i] - depths[from]) * Float(j - from) / Float(i - from)
+                }
+            }
+            filled = i
+        }
+        return AvatarBodyFront(bottom: bottom, step: step, depths: depths)
     }
 
     func enqueue(_ request: AvatarModelRequest, completion: @escaping @Sendable (CIImage?) -> Void) {
@@ -470,18 +594,179 @@ private final class AvatarStage {
             guard let gesture, weight > 0 else { continue }
             var turn = gesture.rotation(item.bone)
             for missing in item.folded { turn = gesture.rotation(missing) * turn }
-            // 回転の軸を、体の向き（左・上・前）からモデルの座標に直す
-            let axis = side * turn.imag.x + up * turn.imag.y + front * turn.imag.z
-            var world = simd_quatf(ix: axis.x, iy: axis.y, iz: axis.z, r: turn.real)
-            if let correction = item.correction { world = world * correction }
-            let target = rest.parent.inverse * world * rest.parent * rest.local
-            rest.entity.orientation = simd_slerp(rest.entity.orientation, target, weight)
+            rest.entity.orientation = simd_slerp(rest.entity.orientation, orientation(of: item, rest: rest, turn: turn), weight)
         }
         if let gesture, weight > 0, let hipsRest, let rest = rest[.hips] {
             let offset = (side * gesture.hips.x + up * gesture.hips.y + front * gesture.hips.z) * (hips - floor)
             let target = hipsRest + rest.parent.inverse.act(offset)
             rest.entity.position += (target - rest.entity.position) * weight
         }
+    }
+
+    /// 体の向き（左・上・前）で表した回転 turn を付けたときの、骨の向き（親の座標で）
+    private func orientation(of item: GestureBone, rest: Rest, turn: simd_quatf) -> simd_quatf {
+        // 回転の軸を、体の向きからモデルの座標に直す
+        let axis = side * turn.imag.x + up * turn.imag.y + front * turn.imag.z
+        var world = simd_quatf(ix: axis.x, iy: axis.y, iz: axis.z, r: turn.real)
+        if let correction = item.correction { world = world * correction }
+        return rest.parent.inverse * world * rest.parent * rest.local
+    }
+
+    /// 手もとの姿勢を、腕・手・指に写す。ほかの動き（体のアニメーション、カメラ映像の腕）より優先する
+    private func apply(hands: AvatarHandsPose?) {
+        guard let hands else { return }
+        for item in gestureBones where item.bone.isArm {
+            guard let rest = rest[item.humanoid] else { continue }
+            var turn = hands.pose.rotation(item.bone)
+            // 指の骨が無い側は、手首で打つ・握る動きを見せる
+            if item.bone == .leftHand, !fingered.left { turn = hands.bareLeftHand }
+            if item.bone == .rightHand, !fingered.right { turn = hands.bareRightHand }
+            for missing in item.folded where missing.isArm { turn = hands.pose.rotation(missing) * turn }
+            let q = turn.vector
+            guard q.x.isFinite, q.y.isFinite, q.z.isFinite, q.w.isFinite, simd_length(q) > 0.5 else { continue }
+            rest.entity.orientation = orientation(of: item, rest: rest, turn: simd_normalize(turn))
+        }
+    }
+
+    // MARK: 小道具
+
+    /// 箱をまとめた形。center と size は、箱のまんなかと大きさ
+    private static func mesh(boxes: [(center: SIMD3<Float>, size: SIMD3<Float>)]) -> MeshResource? {
+        var positions: [SIMD3<Float>] = [], normals: [SIMD3<Float>] = [], indices: [UInt32] = []
+        for box in boxes {
+            let a = box.center - box.size / 2, b = box.center + box.size / 2
+            // 面ごとに、外から見て反時計回りの 4 点
+            let faces: [(SIMD3<Float>, [SIMD3<Float>])] = [
+                (SIMD3(1, 0, 0), [SIMD3(b.x, a.y, a.z), SIMD3(b.x, b.y, a.z), SIMD3(b.x, b.y, b.z), SIMD3(b.x, a.y, b.z)]),
+                (SIMD3(-1, 0, 0), [SIMD3(a.x, a.y, a.z), SIMD3(a.x, a.y, b.z), SIMD3(a.x, b.y, b.z), SIMD3(a.x, b.y, a.z)]),
+                (SIMD3(0, 1, 0), [SIMD3(a.x, b.y, a.z), SIMD3(a.x, b.y, b.z), SIMD3(b.x, b.y, b.z), SIMD3(b.x, b.y, a.z)]),
+                (SIMD3(0, -1, 0), [SIMD3(a.x, a.y, a.z), SIMD3(b.x, a.y, a.z), SIMD3(b.x, a.y, b.z), SIMD3(a.x, a.y, b.z)]),
+                (SIMD3(0, 0, 1), [SIMD3(a.x, a.y, b.z), SIMD3(b.x, a.y, b.z), SIMD3(b.x, b.y, b.z), SIMD3(a.x, b.y, b.z)]),
+                (SIMD3(0, 0, -1), [SIMD3(a.x, a.y, a.z), SIMD3(a.x, b.y, a.z), SIMD3(b.x, b.y, a.z), SIMD3(b.x, a.y, a.z)]),
+            ]
+            for (normal, corners) in faces {
+                let first = UInt32(positions.count)
+                positions += corners
+                normals += [SIMD3<Float>](repeating: normal, count: 4)
+                indices += [first, first + 1, first + 2, first, first + 2, first + 3]
+            }
+        }
+        guard !positions.isEmpty else { return nil }
+        var descriptor = MeshDescriptor(name: "boxes")
+        descriptor.positions = MeshBuffers.Positions(positions)
+        descriptor.normals = MeshBuffers.Normals(normals)
+        descriptor.primitives = .triangles(indices)
+        return try? MeshResource.generate(from: [descriptor])
+    }
+
+    /// 小道具の部品を足す。色は、陰影を付けずにそのまま出す（アニメ調のモデルに合わせる）。ライトの明るさには合わせる
+    @discardableResult
+    private func addPart(_ mesh: MeshResource, to root: Entity, color: SIMD3<Float>, at position: SIMD3<Float> = .zero, turned: simd_quatf? = nil) -> ModelEntity {
+        let part = ModelEntity(mesh: mesh, materials: [propMaterial(color)])
+        part.position = position
+        if let turned { part.orientation = turned }
+        root.addChild(part)
+        propParts.append((part, color))
+        return part
+    }
+
+    private func propMaterial(_ color: SIMD3<Float>) -> UnlitMaterial {
+        let c = simd_clamp(color * lightLevel, SIMD3(repeating: 0), SIMD3(repeating: 1))
+        return UnlitMaterial(color: NSColor(srgbRed: CGFloat(c.x), green: CGFloat(c.y), blue: CGFloat(c.z), alpha: 1))
+    }
+
+    /// キーボード。大きさは、手の長さを 1 として作る。x は体の左、y はキーの面の向き、z は奥。台の上の面が y = 0
+    private func makeKeyboard() -> Entity {
+        let root = Entity()
+        let width: Float = 2.1, depth: Float = 0.76, thick: Float = 0.07
+        addPart(.generateBox(width: width, height: thick, depth: depth, cornerRadius: 0.025), to: root, color: SIMD3(0.16, 0.18, 0.21), at: SIMD3(0, -thick / 2, 0))
+        // キー。段ごとの、キーの幅（ふつうのキーを 1 として）。奥の段から手前の段へ、打つ人の左から右へ
+        let rows: [[Float]] = [
+            [Float](repeating: 1, count: 13) + [2],
+            [1.5] + [Float](repeating: 1, count: 12) + [1.5],
+            [1.75] + [Float](repeating: 1, count: 11) + [2.25],
+            [2.25] + [Float](repeating: 1, count: 10) + [2.75],
+            [1.25, 1.25, 1.25, 6.25, 1.25, 1.25, 1.25, 1.25],
+        ]
+        let across = width - 0.1, pitch = across / 15, row = (depth - 0.08) / Float(rows.count)
+        let gap: Float = 0.024, tall: Float = 0.04
+        var sides: [(center: SIMD3<Float>, size: SIMD3<Float>)] = [], tops: [(center: SIMD3<Float>, size: SIMD3<Float>)] = []
+        for (r, keys) in rows.enumerated() {
+            let z = (Float(rows.count - 1) / 2 - Float(r)) * row
+            var x = across / 2
+            for key in keys {
+                let w = key * pitch
+                let center = x - w / 2
+                x -= w
+                sides.append((SIMD3(center, tall / 2, z), SIMD3(w - gap, tall, row - gap)))
+                tops.append((SIMD3(center, tall + 0.003, z), SIMD3(w - gap - 0.028, 0.006, row - gap - 0.028)))
+            }
+        }
+        if let mesh = Self.mesh(boxes: sides) { addPart(mesh, to: root, color: SIMD3(0.56, 0.6, 0.66)) }
+        if let mesh = Self.mesh(boxes: tops) { addPart(mesh, to: root, color: SIMD3(0.93, 0.94, 0.96)) }
+        return root
+    }
+
+    /// ゲームコントローラー。大きさは、手の長さを 1 として作る。x は体の左、y はボタンのある面の向き、z は奥（トリガーの側）
+    private func makeController() -> Entity {
+        let root = Entity()
+        let body = SIMD3<Float>(0.9, 0.91, 0.93), dark = SIMD3<Float>(0.19, 0.21, 0.25), accent = SIMD3<Float>(0.96, 0.5, 0.28)
+        func tilt(_ degrees: Float, _ axis: SIMD3<Float>) -> simd_quatf { simd_quatf(angle: degrees * .pi / 180, axis: axis) }
+        addPart(.generateBox(width: 0.92, height: 0.2, depth: 0.44, cornerRadius: 0.09), to: root, color: body)
+        for sign: Float in [1, -1] {
+            // 持ち手：手前へ、下へ、少し外へ開いて伸びる。手で隠れる長さにする
+            let turned = tilt(-12 * sign, SIMD3(0, 1, 0)) * tilt(-28, SIMD3(1, 0, 0))
+            addPart(.generateBox(width: 0.25, height: 0.23, depth: 0.44, cornerRadius: 0.11), to: root, color: body, at: SIMD3(0.35 * sign, -0.092, -0.26), turned: turned)
+            // 奥の縁のボタンと、トリガー
+            addPart(.generateBox(width: 0.3, height: 0.07, depth: 0.1, cornerRadius: 0.03), to: root, color: dark, at: SIMD3(0.27 * sign, 0.035, 0.2))
+            addPart(.generateBox(width: 0.22, height: 0.11, depth: 0.1, cornerRadius: 0.04), to: root, color: dark, at: SIMD3(0.27 * sign, -0.075, 0.2))
+        }
+        // 表の面：スティック 2 本、十字のボタン、丸いボタン 4 つ
+        for position in [SIMD3<Float>(0.26, 0.13, 0.06), SIMD3<Float>(-0.12, 0.13, -0.09)] {
+            addPart(.generateCylinder(height: 0.08, radius: 0.075), to: root, color: dark, at: position)
+        }
+        addPart(.generateBox(width: 0.17, height: 0.03, depth: 0.055, cornerRadius: 0.01), to: root, color: dark, at: SIMD3(0.1, 0.105, -0.09))
+        addPart(.generateBox(width: 0.055, height: 0.03, depth: 0.17, cornerRadius: 0.01), to: root, color: dark, at: SIMD3(0.1, 0.105, -0.09))
+        for (dx, dz) in [(Float(0.065), Float(0)), (-0.065, 0), (0, 0.065), (0, -0.065)] {
+            addPart(.generateCylinder(height: 0.03, radius: 0.036), to: root, color: accent, at: SIMD3(-0.27 + dx, 0.105, 0.06 + dz))
+        }
+        // 奥の縁のまんなかの、色の帯。正面から見える
+        addPart(.generateBox(width: 0.2, height: 0.05, depth: 0.03, cornerRadius: 0.012), to: root, color: accent, at: SIMD3(0, 0.02, 0.215))
+        return root
+    }
+
+    /// 小道具を置く。prop が無ければ、小道具を隠す
+    private func place(_ prop: AvatarPropPose?) {
+        for (activity, root) in props { root.isEnabled = activity == prop?.activity }
+        guard let prop, prop.activity != .standard else { return }
+        // 両肩のまんなかと、上半身の傾き。小道具は、上半身といっしょに動かす（手から離れないように）
+        guard let left = rest[.leftUpperArm], let right = rest[.rightUpperArm] else {
+            props[prop.activity]?.isEnabled = false
+            return
+        }
+        let center = (left.entity.position(relativeTo: nil) + right.entity.position(relativeTo: nil)) / 2
+        let base = rest[.leftShoulder] ?? left
+        let lean = (base.entity.parent?.orientation(relativeTo: nil)).map { simd_normalize($0 * base.parent.inverse) } ?? simd_quatf(angle: 0, axis: up)
+        let p = prop.position
+        let position = center + lean.act(side * p.x + up * p.y + front * p.z)
+        let orientation = lean * simd_quatf(simd_float3x3(columns: (side, up, front))) * prop.rotation
+        let values = [position.x, position.y, position.z, orientation.vector.x, orientation.vector.y, orientation.vector.z, orientation.vector.w, prop.scale]
+        guard values.allSatisfy(\.isFinite), prop.scale > 0, simd_length(orientation.vector) > 0.5 else {
+            props[prop.activity]?.isEnabled = false
+            return
+        }
+        let root: Entity
+        if let made = props[prop.activity] {
+            root = made
+        } else {
+            root = prop.activity == .keyboard ? makeKeyboard() : makeController()
+            props[prop.activity] = root
+            renderer.entities.append(root)
+        }
+        root.isEnabled = true
+        root.position = position
+        root.orientation = simd_normalize(orientation)
+        root.scale = SIMD3(repeating: prop.scale)
     }
 
     private func pose(_ request: AvatarModelRequest) {
@@ -638,6 +923,9 @@ private final class AvatarStage {
         }
         // 体のアニメーション（話しているあいだの身ぶり）を重ねる
         apply(request.mode == .auto ? request.gesture : nil)
+        // 手もとの動き（キーボード・ゲームコントローラー）は、どの動かし方でも、その上に重ねる
+        apply(hands: request.hands)
+        place(request.hands?.prop)
         entity.invalidateSkinPose()
 
         // 顔：カメラ映像から動かすときは、映っている人の口・目・表情を写す。顔が映っていないあいだは、声と言葉から
@@ -734,6 +1022,7 @@ private final class AvatarStage {
         lightLevel = level
         entity.setMToonLighting(direction: toLight, color: SIMD3(repeating: level), ambient: SIMD3(repeating: Self.ambient * level))
         light.components.set(DirectionalLightComponent(color: .white, intensity: Self.lightIntensity * level))
+        for item in propParts { item.part.model?.materials = [propMaterial(item.color)] }
     }
 
     private func draw(_ request: AvatarModelRequest, completion: @escaping @Sendable (CIImage?) -> Void) throws {

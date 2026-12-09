@@ -181,6 +181,16 @@ final class UISnapshotTests: XCTestCase {
             RunLoop.main.run(until: Date().addingTimeInterval(0.3))
             let automatic = InspectorView(model: model, tab: .camera).frame(width: 330)
             try snapshot(automatic.frame(height: 1300), size: CGSize(width: 330, height: 1300), to: out.appendingPathComponent("ui-avatar-vrm-auto-\(language.rawValue).png"))
+            // モードをキーボードとゲームコントローラーにした状態（説明と、表示範囲の注意が出る）
+            model.manifest.avatar.activity = .keyboard
+            model.manifest.avatar.zoom = 0.8
+            let keyboard = InspectorView(model: model, tab: .camera).frame(width: 330)
+            try snapshot(keyboard.frame(height: 1300), size: CGSize(width: 330, height: 1300), to: out.appendingPathComponent("ui-avatar-vrm-keyboard-\(language.rawValue).png"))
+            model.manifest.avatar.activity = .controller
+            model.manifest.avatar.zoom = AvatarSettings().zoom
+            let controller = InspectorView(model: model, tab: .camera).frame(width: 330)
+            try snapshot(controller.frame(height: 1300), size: CGSize(width: 330, height: 1300), to: out.appendingPathComponent("ui-avatar-vrm-controller-\(language.rawValue).png"))
+            model.manifest.avatar.activity = .standard
             // アニメーションは、カメラ映像から（この録画にはカメラ映像のファイルが無いので、その注意も出る）
             model.manifest.avatar.motionMode = .camera
             let vrm = InspectorView(model: model, tab: .camera).frame(width: 330)

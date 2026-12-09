@@ -58,6 +58,8 @@ public struct RenderState: Sendable {
     public var avatarBody: AvatarBodyTrack?
     /// 3D モデルの、体のアニメーションの予定表。自動で動かさない（または体のアニメーションを渡されていない）なら nil
     public var avatarMotion: AvatarMotionPlan?
+    /// 3D モデルの、手もとの動き（キーボード・ゲームコントローラー）。標準のモードなら nil
+    public var avatarHands: AvatarHandMotion?
 
     /// directory はプロジェクトのフォルダ。ワイプの背景画像を探すのに使う。
     /// voice は動画で鳴る声の大きさ。アバターの口を動かすのに使う（無ければ口は動かない）。
@@ -65,6 +67,7 @@ public struct RenderState: Sendable {
     /// character は調べ終えたキャラ素材。キャラ素材のアバターを出すときだけ使う。
     /// body はカメラ映像から読み取った姿勢。カメラ映像の動きを写すときだけ使う。
     /// motions は体のアニメーション（アプリに入っているもの）。3D モデルを自動で動かすときだけ使う
+    /// （手もとの動きのモードでは、腕を使わないものを渡す：AvatarMotionLibrary.clips(for:)）
     public init(manifest: ProjectManifest, events: RecordedEvents, directory: URL? = nil, voice: VoiceLevels? = nil, model: (any AvatarModelSource)? = nil, character: AvatarCharacter? = nil, body: AvatarBodyTrack? = nil, motions: [AvatarMotionClip] = []) {
         self.manifest = manifest
         self.events = events
@@ -79,6 +82,10 @@ public struct RenderState: Sendable {
             )
             avatarBody = manifest.avatar.motionMode == .camera ? body : nil
             avatarModel = manifest.avatar.kind == .vrm ? model : nil
+            if let avatarModel {
+                // 手もとの動きは、アニメーションの付け方（自動・カメラ映像から）に関係なく付ける
+                avatarHands = AvatarHandMotion(activity: manifest.avatar.handActivity, keys: events.keys, arms: avatarModel.arms)
+            }
             if avatarModel != nil, manifest.avatar.motionMode == .auto, !motions.isEmpty {
                 avatarMotion = AvatarMotionPlan(
                     clips: motions, track: avatar, duration: manifest.media.duration, end: timeMap.pieces.last?.sourceEnd

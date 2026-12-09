@@ -37,6 +37,9 @@ public struct AvatarModelRequest: Sendable, Equatable {
     public var body: AvatarBodyPose?
     /// 体のアニメーションの姿勢。自動で動かすときに入る（待機・会話・最後のあいさつ）
     public var gesture: AvatarMotionPose?
+    /// 手もとの姿勢（キーボードを打つ・ゲームコントローラーを操作する）。そのモードのときだけ入る。
+    /// 腕・手・指は、動かし方に関係なく、この姿勢にする。小道具も描く
+    public var hands: AvatarHandsPose?
 }
 
 /// 3D モデルの絵を描くもの。合成のスレッドから呼ぶ。
@@ -46,6 +49,8 @@ public protocol AvatarModelSource: AnyObject, Sendable {
     /// 表示範囲（幅 width、高さ height のピクセル）の外に足す余白。腕を広げたり上げたりしても切れない大きさ。
     /// モデルの体つき（腕の長さ、体の幅、頭の大きさ）で変わるので、モデルが決める
     func padding(zoom: Double, width: Int, height: Int) -> (side: Int, top: Int)
+    /// 腕の寸法。手もとの動きで、手を置く場所を決めるのに使う
+    var arms: AvatarArmGeometry { get }
 }
 
 public extension AvatarModelSource {
@@ -53,6 +58,9 @@ public extension AvatarModelSource {
     func padding(zoom: Double, width: Int, height: Int) -> (side: Int, top: Int) {
         FrameRenderer.avatarModelPadding(zoom: zoom, width: width, height: height)
     }
+
+    /// 体つきがわからないときは、人の体のおおよその寸法にする
+    var arms: AvatarArmGeometry { .standard }
 }
 
 /// 読み込んだ 3D モデルの寸法。映す範囲と、その外に足す余白を決めるのに使う。高さと距離は、モデルの座標での値

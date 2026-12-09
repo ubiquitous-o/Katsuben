@@ -429,6 +429,13 @@ struct InspectorView: View {
                 Picker(L("アニメーション", "Animation"), selection: $model.manifest.avatar.motionMode) {
                     ForEach(AvatarMotionMode.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
+                // 手もとの動きのモードは、3D モデルだけ
+                if model.manifest.avatar.kind == .vrm {
+                    Picker(L("モード", "Mode"), selection: $model.manifest.avatar.activity) {
+                        ForEach(AvatarActivity.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                    avatarActivityNote
+                }
                 SliderRow(title: L("口の感度", "Mouth Sensitivity"), value: $model.manifest.avatar.sensitivity, range: 0...1, format: percent)
                 if model.manifest.avatar.usesMotionSetting {
                     SliderRow(title: L("体の動きの感度", "Body Sensitivity"), value: $model.manifest.avatar.motion, range: 0...1, format: percent)
@@ -453,9 +460,45 @@ struct InspectorView: View {
         }
     }
 
+    /// 選んでいるモード（キーボード・ゲームコントローラー）の説明
+    @ViewBuilder
+    private var avatarActivityNote: some View {
+        let activity = model.manifest.avatar.activity
+        if activity != .standard {
+            let follows = activity == .keyboard && AvatarHandMotion.followsRecord(keys: model.events.keys)
+            let lead = activity == .keyboard
+                ? L("キーボードを表示し、両手で入力する動きをします。", "Shows a keyboard and types with both hands.")
+                : L("ゲームコントローラーを表示し、両手で操作する動きをします。", "Shows a game controller and operates it with both hands.")
+            let timing = activity != .keyboard ? ""
+                : follows
+                ? L("この録画のキー入力の記録に合わせて、入力した時刻に指が動きます。", "The fingers move at the times of the key input recorded in this recording.")
+                : L("文字キーの入力の記録がないため、入力し続ける動きになります。", "No character key input was recorded, so the hands type continuously.")
+            let scope = L("腕と手は、カメラ映像の内容と「アニメーション」の設定に関係なく、このモードの動きになります。", "The arms and hands follow this mode regardless of the camera video and the Animation setting.")
+            Text([lead, timing, scope].filter { !$0.isEmpty }.joined(separator: L("", " ")))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if model.manifest.avatar.zoom > AvatarSettings.handsVisibleZoom {
+                Text(L("表示範囲が顔に寄っているため、手もとが表示範囲の外になります。「表示範囲」を下げてください。", "The framing is close to the face, so the hands are outside the frame. Lower Framing."))
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
+        }
+    }
+
     /// 3D モデルの体に付けるアニメーション（アプリに入っているもの）
     @ViewBuilder
     private var avatarMotionRows: some View {
+        if model.manifest.avatar.handActivity != .standard {
+            Text(L("体のアニメーション：話していないあいだは待機の動き、話しているあいだは、うなずく・首をかしげる・手もとを見る動きを順不同で割り当てます。腕を使う動きと、動画の最後のあいさつは割り当てません。", "Body animations: the idle motion is used while not speaking, and nodding, tilting the head and glancing at the hands are assigned in random order while speaking. Motions that use the arms and the closing greeting are not assigned."))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        } else {
+            avatarStandardMotionRows
+        }
+    }
+
+    @ViewBuilder
+    private var avatarStandardMotionRows: some View {
         Text(L("体のアニメーション：話していないあいだは待機の動き、話しているあいだは会話の動き（うなずく・示す・会話）を順不同で割り当てます。動画の最後には、手を振る動きかおじぎを割り当てます。示す動きでは、画面の内側の手を上げます。", "Body animations: the idle motion is used while not speaking, and the talking motions (nod, present and talk) are assigned in random order while speaking. A wave or a bow is assigned at the end of the video. The presenting motion raises the hand on the inner side of the screen."))
             .font(.caption)
             .foregroundStyle(.secondary)

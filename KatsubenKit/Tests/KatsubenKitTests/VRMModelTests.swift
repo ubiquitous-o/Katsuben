@@ -198,6 +198,322 @@ final class VRMModelTests: XCTestCase {
         }
     }
 
+    /// 絵を並べて 1 枚にして、KATSUBEN_TEST_OUT に書き出す（無ければ何もしない）。rows は、段ごとの絵
+    private func writeSheet(_ rows: [[CIImage]], file: String) throws {
+        guard let out = ProcessInfo.processInfo.environment["KATSUBEN_TEST_OUT"] else { return }
+        var image = CIImage.empty()
+        var y: CGFloat = 0, width: CGFloat = 0
+        for row in rows.reversed() {
+            var x: CGFloat = 0
+            for cell in row {
+                image = cell.transformed(by: CGAffineTransform(translationX: x - cell.extent.minX, y: y - cell.extent.minY)).composited(over: image)
+                x += cell.extent.width
+            }
+            width = max(width, x)
+            y += row.map(\.extent.height).max() ?? 0
+        }
+        let rect = CGRect(x: 0, y: 0, width: width, height: y)
+        image = image.composited(over: CIImage(color: CIColor(red: 0.35, green: 0.45, blue: 0.4)).cropped(to: rect))
+        let cg = try XCTUnwrap(KatsubenCompositor.context.createCGImage(image, from: rect))
+        try XCTUnwrap(NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: out).appendingPathComponent(file))
+    }
+
+    /// 手もとの動きを付けて描く。同じ時刻の前から少し続けて描いて、髪や服のゆれを落ち着かせる
+    private func drawHands(_ model: AvatarModel, _ activity: AvatarActivity, at time: Double, keys: [KeyEvent] = [], width: Int, height: Int, zoom: Double, yaw: Double, pitch: Double, change: (inout AvatarModelRequest) -> Void = { _ in }) async throws -> CIImage {
+        let motion = AvatarHandMotion(activity: activity, keys: keys, arms: model.arms)
+        var image: CIImage?
+        for i in 0..<6 {
+            let t = time - Double(5 - i) / 60
+            var request = AvatarModelRequest(time: t, width: width, height: height, zoom: zoom, mouth: 0.3, blink: 0, hop: 0, talk: 0, motion: 0.6)
+            request.yaw = yaw
+            request.pitch = pitch
+            request.light = AvatarSettings().light
+            request.gesture = AvatarMotionLibrary.handsFree.first?.pose(at: t.truncatingRemainder(dividingBy: 6))
+            request.hands = motion?.pose(at: t)
+            change(&request)
+            image = try await render(model, request)
+        }
+        return try XCTUnwrap(image)
+    }
+
+    /// 手もとの動き：キーボードとゲームコントローラー。はじめの値の表示範囲と向きで描いた絵を、書き出す
+    func testHandActivitySheet() async throws {
+        let env = ProcessInfo.processInfo.environment
+        let url = env["KATSUBEN_TEST_VRM"].map { URL(fileURLWithPath: $0) } ?? AvatarSample.available.first?.url
+        let model = try await AvatarModel.load(url: try XCTUnwrap(url))
+        print("ARMS", model.arms)
+        let settings = AvatarSettings()
+        let height = 560
+        let width = Int((Double(height) * AvatarSettings.aspect(zoom: settings.zoom)).rounded())
+        var rows: [[CIImage]] = []
+        // はじめの値の向き、正面、上から見下ろした向き
+        for (yaw, pitch) in [(settings.yaw, settings.pitch), (0.0, 0.0), (0.5, 0.55)] {
+            var row: [CIImage] = []
+            row.append(try await drawHands(model, .standard, at: 1, width: width, height: height, zoom: settings.zoom, yaw: yaw, pitch: pitch))
+            for time in [1.0, 1.2] {
+                row.append(try await drawHands(model, .keyboard, at: time, width: width, height: height, zoom: settings.zoom, yaw: yaw, pitch: pitch))
+            }
+            for time in [1.0, 2.6] {
+                row.append(try await drawHands(model, .controller, at: time, width: width, height: height, zoom: settings.zoom, yaw: yaw, pitch: pitch))
+            }
+            rows.append(row)
+        }
+        let name = env["KATSUBEN_TEST_VRM"].map { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent } ?? "sample"
+        try writeSheet(rows, file: "vrm-hands-\(name).png")
+
+        // 手もとに寄った絵（大きく描いて、手のあたりを切り出す）。絵を書き出すときだけ
+        guard env["KATSUBEN_TEST_OUT"] != nil else { return }
+        let big = 1500
+        let wide = Int((Double(big) * AvatarSettings.aspect(zoom: settings.zoom)).rounded())
+        let area = CGRect(x: Double(wide) * 0.12, y: Double(big) * 0.22, width: Double(wide) * 0.76, height: Double(big) * 0.36)
+        var close: [[CIImage]] = []
+        for (yaw, pitch) in [(settings.yaw, settings.pitch), (0.0, 0.0), (0.5, 0.55)] {
+            var row: [CIImage] = []
+            for (activity, time) in [(AvatarActivity.keyboard, 1.0), (.keyboard, 1.2), (.controller, 1.0), (.controller, 2.6)] {
+                row.append(try await drawHands(model, activity, at: time, width: wide, height: big, zoom: settings.zoom, yaw: yaw, pitch: pitch).cropped(to: area))
+            }
+            close.append(row)
+        }
+        try writeSheet(close, file: "vrm-hands-close-\(name).png")
+
+        // 動きの流れ：キーボード（0.15 秒おき）とゲームコントローラー（0.3 秒おき）を、正面から
+        var strips: [[CIImage]] = []
+        for (activity, start, step) in [(AvatarActivity.keyboard, 1.0, 0.15), (.controller, 1.0, 0.3), (.controller, 5.0, 0.3)] {
+            var row: [CIImage] = []
+            for i in 0..<8 {
+                row.append(try await drawHands(model, activity, at: start + Double(i) * step, width: width, height: height, zoom: settings.zoom, yaw: 0, pitch: 0.15))
+            }
+            strips.append(row)
+        }
+        try writeSheet(strips, file: "vrm-hands-motion-\(name).png")
+    }
+
+    /// 2 枚の絵で、違う点の割合（格子の点で比べる）。rect の中だけを見る
+    private func difference(_ a: CIImage, _ b: CIImage, in rect: CGRect, step: Int = 4) -> Double {
+        func bitmap(_ image: CIImage) -> [UInt8] {
+            let width = Int(rect.width), height = Int(rect.height)
+            var data = [UInt8](repeating: 0, count: width * height * 4)
+            KatsubenCompositor.context.render(image, toBitmap: &data, rowBytes: width * 4, bounds: rect, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+            return data
+        }
+        let x = bitmap(a), y = bitmap(b)
+        let width = Int(rect.width), height = Int(rect.height)
+        var differing = 0, total = 0
+        for row in stride(from: 0, to: height, by: step) {
+            for column in stride(from: 0, to: width, by: step) {
+                let i = (row * width + column) * 4
+                total += 1
+                if (0..<4).contains(where: { abs(Int(x[i + $0]) - Int(y[i + $0])) > 40 }) { differing += 1 }
+            }
+        }
+        return total > 0 ? Double(differing) / Double(total) : 0
+    }
+
+    /// 手もとの動き：モードごとに絵が変わり、小道具が映る。標準に戻すと、小道具は残らない。
+    /// アニメーションの付け方（自動・カメラ映像から）のどちらでも付く
+    func testHandActivities() async throws {
+        let model = try await AvatarModel.load(url: try XCTUnwrap(AvatarSample.available.first?.url))
+        XCTAssertTrue(model.arms.isMeasured)
+        XCTAssertEqual(model.arms, model.arms.resolved)
+        // 腕の寸法は、人の体つきに近い（肩幅の半分 < 上腕、手は前腕より短い）
+        XCTAssertLessThan(model.arms.shoulder, model.arms.upper)
+        XCTAssertLessThan(model.arms.hand, model.arms.lower)
+        XCTAssertGreaterThan(model.arms.hand, model.arms.lower * 0.4)
+
+        let settings = AvatarSettings()
+        let height = 480
+        let width = Int((Double(height) * AvatarSettings.aspect(zoom: settings.zoom)).rounded())
+        let all = CGRect(x: 0, y: 0, width: width, height: height)
+        func draw(_ activity: AvatarActivity, at time: Double = 1, change: @escaping (inout AvatarModelRequest) -> Void = { _ in }) async throws -> CIImage {
+            try await drawHands(model, activity, at: time, width: width, height: height, zoom: settings.zoom, yaw: settings.yaw, pitch: settings.pitch, change: change)
+        }
+        let standard = try await draw(.standard)
+        let keyboard = try await draw(.keyboard)
+        let controller = try await draw(.controller)
+        XCTAssertEqual(keyboard.extent, all)
+        // 同じ注文なら、同じ絵（髪のゆれのぶんだけ、少しの違いは許す）
+        let again = try await draw(.standard)
+        XCTAssertLessThan(difference(standard, again, in: all), 0.003)
+        XCTAssertGreaterThan(difference(standard, keyboard, in: all), 0.02, "キーボードのモードで、絵が変わる")
+        XCTAssertGreaterThan(difference(standard, controller, in: all), 0.01, "ゲームコントローラーのモードで、絵が変わる")
+        XCTAssertGreaterThan(difference(keyboard, controller, in: all), 0.02, "モードごとに、絵が違う")
+        // 頭と肩より上は、変わらない（動くのは、腕と手もと）
+        let head = CGRect(x: 0, y: Double(height) * 0.72, width: Double(width), height: Double(height) * 0.28)
+        XCTAssertLessThan(difference(standard, keyboard, in: head), 0.01)
+        XCTAssertLessThan(difference(standard, controller, in: head), 0.01)
+        // 標準に戻すと、小道具は残らない
+        let cleared = try await draw(.standard)
+        XCTAssertLessThan(difference(standard, cleared, in: all), 0.003, "小道具が残らない")
+        // 時間で動く（ゲームコントローラーは、傾きが変わる）
+        let tilted = try await draw(.controller, at: 2.6)
+        XCTAssertGreaterThan(difference(controller, tilted, in: all, step: 2), 0.001)
+        let struck = try await draw(.keyboard, at: 1.2)
+        XCTAssertGreaterThan(difference(keyboard, struck, in: all, step: 1), 0.0002)
+
+        // カメラ映像から動かすときも、腕と手は、このモードの動き。映像の腕の向きは、使わない
+        var body = AvatarBodyPose()
+        body.torso = 1
+        body.screenRight = .init(upper: simd_normalize(SIMD3(0.9, 0.3, 0.1)), lower: simd_normalize(SIMD3(0.1, 1, 0.1)), weight: 1, lowerWeight: 1)
+        body.screenLeft = .init(upper: simd_normalize(SIMD3(-0.9, 0.3, 0.1)), lower: simd_normalize(SIMD3(-0.1, 1, 0.1)), weight: 1, lowerWeight: 1)
+        let raised = try await draw(.standard) {
+            $0.mode = .camera
+            $0.body = body
+            $0.gesture = nil
+        }
+        let typing = try await draw(.keyboard) {
+            $0.mode = .camera
+            $0.body = body
+            $0.gesture = nil
+        }
+        // 両腕を上げた映像：標準では、頭の横に腕が映る。キーボードのモードでは、映らない
+        let top = CGRect(x: 0, y: Double(height) * 0.8, width: Double(width), height: Double(height) * 0.2)
+        XCTAssertGreaterThan(difference(raised, standard, in: top), 0.01, "標準では、映像の腕の向きを写す")
+        XCTAssertGreaterThan(difference(raised, typing, in: top), 0.01, "キーボードのモードでは、腕を上げない")
+        // 映像の腕の向きが違っても、絵は同じ
+        var lowered = body
+        lowered.screenRight = .init(upper: SIMD3(0.3, -0.95, 0), lower: SIMD3(0.3, -0.95, 0), weight: 1, lowerWeight: 1)
+        lowered.screenLeft = .init(upper: SIMD3(-0.3, -0.95, 0), lower: SIMD3(-0.3, -0.95, 0), weight: 1, lowerWeight: 1)
+        let unmoved = try await draw(.keyboard) {
+            $0.mode = .camera
+            $0.body = lowered
+            $0.gesture = nil
+        }
+        XCTAssertLessThan(difference(typing, unmoved, in: all), 0.005, "映像の腕の向きは、使わない")
+        XCTAssertGreaterThan(difference(typing, raised, in: all), 0.02)
+
+        // 壊れた手もとの姿勢（数でない値）でも、描ける
+        var broken = try XCTUnwrap(AvatarHandMotion(activity: .keyboard, arms: model.arms)).pose(at: 1)
+        broken.pose.rotations[AvatarMotionBone.leftUpperArm.index] = simd_quatf(ix: .nan, iy: 0, iz: 0, r: 1)
+        broken.pose.rotations[AvatarMotionBone.rightHand.index] = simd_quatf(ix: 0, iy: 0, iz: 0, r: 0)
+        broken.prop.position = SIMD3(.infinity, 0, 0)
+        _ = try await draw(.standard) { $0.hands = broken }
+        broken.prop.position = .zero
+        broken.prop.scale = -1
+        _ = try await draw(.standard) { $0.hands = broken }
+        broken.prop.scale = .nan
+        broken.prop.rotation = simd_quatf(ix: 0, iy: 0, iz: 0, r: 0)
+        _ = try await draw(.standard) { $0.hands = broken }
+        // そのあとも、ふつうに描ける
+        let after = try await draw(.keyboard)
+        XCTAssertLessThan(difference(keyboard, after, in: all), 0.005)
+    }
+
+    /// 指の骨の割り当てを外した VRM。人型の骨の一覧から、指の骨を消す（形と重みは、そのまま）
+    private func withoutFingers(_ data: Data) throws -> Data {
+        var parts = chunks(of: data)
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: parts[0].body) as? [String: Any])
+        var extensions = try XCTUnwrap(json["extensions"] as? [String: Any])
+        func isFinger(_ name: String) -> Bool { ["Thumb", "Index", "Middle", "Ring", "Little"].contains { name.contains($0) } }
+        var removed = 0
+        if var vrm = extensions["VRMC_vrm"] as? [String: Any], var humanoid = vrm["humanoid"] as? [String: Any], var bones = humanoid["humanBones"] as? [String: Any] {
+            // VRM 1.0：骨の名前がキーの辞書
+            for name in bones.keys where isFinger(name) {
+                bones[name] = nil
+                removed += 1
+            }
+            humanoid["humanBones"] = bones
+            vrm["humanoid"] = humanoid
+            extensions["VRMC_vrm"] = vrm
+        } else if var vrm = extensions["VRM"] as? [String: Any], var humanoid = vrm["humanoid"] as? [String: Any], let bones = humanoid["humanBones"] as? [[String: Any]] {
+            // VRM 0.x：骨の名前を持つ辞書の並び
+            let kept = bones.filter { !isFinger(($0["bone"] as? String) ?? "") }
+            removed = bones.count - kept.count
+            humanoid["humanBones"] = kept
+            vrm["humanoid"] = humanoid
+            extensions["VRM"] = vrm
+        }
+        XCTAssertGreaterThan(removed, 0, "指の骨があるモデルを渡すこと")
+        json["extensions"] = extensions
+        var body = try JSONSerialization.data(withJSONObject: json)
+        while !body.count.isMultiple(of: 4) { body.append(0x20) }
+        parts[0].body = body
+        return glb(parts)
+    }
+
+    /// 指の骨が無いモデルでも、手もとの動きを付けて描ける。腕は体の前に出て、小道具が映る
+    func testHandActivitiesWithoutFingerBones() async throws {
+        let url = try XCTUnwrap(AvatarSample.available.first?.url)
+        let full = try await AvatarModel.load(url: url)
+        let bare = try await AvatarModel.load(data: try withoutFingers(try Data(contentsOf: url)), rootDirectory: nil)
+        XCTAssertTrue(bare.arms.isMeasured)
+        // 腕の長さは同じ。手の長さは、見積もりになる
+        XCTAssertEqual(bare.arms.upper, full.arms.upper, accuracy: 0.0001)
+        XCTAssertEqual(bare.arms.lower, full.arms.lower, accuracy: 0.0001)
+        XCTAssertGreaterThan(bare.arms.hand, 0)
+
+        let settings = AvatarSettings()
+        let height = 480
+        let width = Int((Double(height) * AvatarSettings.aspect(zoom: settings.zoom)).rounded())
+        let all = CGRect(x: 0, y: 0, width: width, height: height)
+        var row: [CIImage] = []
+        let standard = try await drawHands(bare, .standard, at: 1, width: width, height: height, zoom: settings.zoom, yaw: settings.yaw, pitch: settings.pitch)
+        row.append(standard)
+        for activity in [AvatarActivity.keyboard, .controller] {
+            // 続けて 3 秒ぶん描く（止まらない）
+            var last: CIImage?
+            for step in 0..<12 {
+                last = try await drawHands(bare, activity, at: 1 + Double(step) * 0.25, width: width, height: height, zoom: settings.zoom, yaw: settings.yaw, pitch: settings.pitch)
+            }
+            let image = try XCTUnwrap(last)
+            XCTAssertGreaterThan(difference(standard, image, in: all), 0.01, "\(activity)")
+            row.append(image)
+            // 指のあるモデルの絵とは、指の曲げのぶんだけ違う（指の骨を、確かに使っていない）
+            let fingered = try await drawHands(full, activity, at: 3.75, width: width, height: height, zoom: settings.zoom, yaw: settings.yaw, pitch: settings.pitch)
+            XCTAssertGreaterThan(difference(fingered, image, in: all, step: 2), 0.0005, "\(activity)")
+            row.append(fingered)
+        }
+        try writeSheet([row], file: "vrm-hands-no-fingers.png")
+    }
+
+    /// 手元の VRM を、フォルダごと、手もとの動きを付けて描いてみる。KATSUBEN_TEST_VRM_DIR（フォルダの場所）を入れたときだけ動く
+    func testHandActivitiesInFolder() async throws {
+        guard let path = ProcessInfo.processInfo.environment["KATSUBEN_TEST_VRM_DIR"] else {
+            throw XCTSkip("KATSUBEN_TEST_VRM_DIR が無い")
+        }
+        let files = try FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: path), includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension.lowercased() == "vrm" }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        XCTAssertFalse(files.isEmpty)
+        let settings = AvatarSettings()
+        let height = 320
+        let width = Int((Double(height) * AvatarSettings.aspect(zoom: settings.zoom)).rounded())
+        let all = CGRect(x: 0, y: 0, width: width, height: height)
+        var rows: [[CIImage]] = []
+        for file in files {
+            do {
+                let model = try await AvatarModel.load(url: file)
+                XCTAssertTrue(model.arms.isMeasured, file.lastPathComponent)
+                // 体の前面を測れている。小道具は、その前に置く（体にめり込まない）
+                let ahead = model.arms.front.depth(from: -(model.arms.upper + model.arms.lower), to: 0)
+                XCTAssertFalse(model.arms.front.depths.isEmpty, file.lastPathComponent)
+                XCTAssertLessThan(ahead, (model.arms.upper + model.arms.lower) * 4 + 0.001, file.lastPathComponent)
+                for activity in [AvatarActivity.keyboard, .controller] {
+                    let hands = try XCTUnwrap(AvatarHandMotion(activity: activity, arms: model.arms)).pose(at: 1)
+                    let y = hands.prop.position.y
+                    XCTAssertGreaterThan(hands.prop.position.z, model.arms.front.depth(from: y, to: y), "\(file.lastPathComponent)：\(activity)")
+                }
+                var row: [CIImage] = []
+                for activity in AvatarActivity.allCases {
+                    for time in activity == .standard ? [1.0] : [1.0, 2.6] {
+                        row.append(try await drawHands(model, activity, at: time, width: width, height: height, zoom: settings.zoom, yaw: settings.yaw, pitch: settings.pitch))
+                    }
+                }
+                let changed = [difference(row[0], row[1], in: all), difference(row[0], row[3], in: all)]
+                let arms = model.arms
+                print("VRMDIR hands", file.lastPathComponent, String(format: "shoulder %.3f upper %.3f lower %.3f hand %.3f unit %.3f front", arms.shoulder, arms.upper, arms.lower, arms.hand, arms.propUnit), arms.front.depths.map { String(format: "%.2f", $0) }.joined(separator: " "), changed.map { String(format: "%.3f", $0) })
+                XCTAssertGreaterThan(changed[0], 0.002, "\(file.lastPathComponent)：キーボード")
+                XCTAssertGreaterThan(changed[1], 0.002, "\(file.lastPathComponent)：ゲームコントローラー")
+                rows.append(row)
+            } catch {
+                XCTFail("\(file.lastPathComponent)：\(error.localizedDescription)")
+            }
+        }
+        // 6 体ずつ、1 枚にまとめる
+        for (index, start) in stride(from: 0, to: rows.count, by: 6).enumerated() {
+            try writeSheet(Array(rows[start..<min(start + 6, rows.count)]), file: "vrm-hands-folder-\(index + 1).png")
+        }
+    }
+
     /// アプリに入っている体のアニメーションを、3D モデルに写して描く
     func testBuiltinGestures() async throws {
         let wanted = Set((ProcessInfo.processInfo.environment["KATSUBEN_TEST_GESTURES"] ?? "").split(separator: ",").map(String.init))

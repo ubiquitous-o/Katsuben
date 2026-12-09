@@ -108,6 +108,30 @@ public enum AvatarMotionMode: String, Codable, CaseIterable, Sendable {
     }
 }
 
+/// 3D モデルの、手もとの動きのモード。カメラ映像に何が映っているかには関係なく、選んだ動きをする
+public enum AvatarActivity: String, Codable, CaseIterable, Sendable {
+    /// 手もとの動きを付けない（アニメーションの付け方どおりに動く）
+    case standard
+    /// キーボードを打つ
+    case keyboard
+    /// ゲームコントローラーを持って操作する
+    case controller
+
+    public var label: String {
+        switch self {
+        case .standard: L("標準", "Standard")
+        case .keyboard: L("キーボード", "Keyboard")
+        case .controller: L("ゲームコントローラー", "Game Controller")
+        }
+    }
+
+    /// 知らないモード（あとの版で増えたもの）が保存されていたら、標準にする
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = AvatarActivity(rawValue: raw) ?? .standard
+    }
+}
+
 /// アバターを置く場所と大きさ。種類（キャラ素材・3D モデル）ごとに、別々に持つ。
 /// 絵のまわりの余白が種類で違うので、同じ値では同じ見え方にならない
 public struct AvatarPlacement: Encodable, Equatable, Sendable {
@@ -237,6 +261,13 @@ public struct AvatarSettings: Codable, Equatable, Sendable {
     public var motion: Double = 0.6
     /// アニメーションの付け方（自動・カメラ映像から）
     public var motionMode: AvatarMotionMode = .auto
+    /// 3D モデルの、手もとの動きのモード（標準・キーボード・ゲームコントローラー）。キャラ素材では使わない
+    public var activity: AvatarActivity = .standard
+
+    /// いまの種類で使う、手もとの動きのモード。キャラ素材では、いつも標準
+    public var handActivity: AvatarActivity { kind == .vrm ? activity : .standard }
+    /// 手もとの動きで、手が表示範囲の下に切れはじめる寄り具合。これより寄せると、手もとが映らない
+    public static let handsVisibleZoom = 0.55
 
     /// 3D モデルを自動で動かすときの、動きの大きさ。体の動きの感度の、はじめの値と同じ
     public static let automaticMotion = 0.6
@@ -249,7 +280,7 @@ public struct AvatarSettings: Codable, Equatable, Sendable {
     public init() {}
 
     enum CodingKeys: String, CodingKey {
-        case enabled, kind, stamp, character, parts, talkingBody, moodParts, model, sample, credit, framing, zoom, yaw, pitch, light, characterPlacement, vrmPlacement, anchor, size, marginX, marginY, mirrored, sensitivity, motion, motionMode
+        case enabled, kind, stamp, character, parts, talkingBody, moodParts, model, sample, credit, framing, zoom, yaw, pitch, light, characterPlacement, vrmPlacement, anchor, size, marginX, marginY, mirrored, sensitivity, motion, motionMode, activity
     }
 
     /// 無い項目は既定値にする。項目が増えても、以前のプロジェクトを読める
@@ -307,6 +338,8 @@ public struct AvatarSettings: Codable, Equatable, Sendable {
         sensitivity = try number(.sensitivity, d.sensitivity, 0...1)
         motion = try number(.motion, d.motion, 0...1)
         motionMode = try c.decodeIfPresent(AvatarMotionMode.self, forKey: .motionMode) ?? d.motionMode
+        // 無ければ標準（いままでの動き）。文字列でない値が入っていても、読み込みを止めない
+        activity = (try? c.decodeIfPresent(AvatarActivity.self, forKey: .activity)) ?? d.activity
     }
 
     /// 以前の選び方（framing）は、書き出さない
@@ -331,6 +364,7 @@ public struct AvatarSettings: Codable, Equatable, Sendable {
         try c.encode(sensitivity, forKey: .sensitivity)
         try c.encode(motion, forKey: .motion)
         try c.encode(motionMode, forKey: .motionMode)
+        try c.encode(activity, forKey: .activity)
     }
 
     /// 上下に傾けられる角度の上限（ラジアン）

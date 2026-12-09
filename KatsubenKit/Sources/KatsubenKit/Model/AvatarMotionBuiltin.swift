@@ -103,17 +103,17 @@ enum AvatarMotionAuthor {
 
     // MARK: 腕
 
-    private static func degrees(_ value: Float) -> Float { value * .pi / 180 }
-    private static let xAxis = SIMD3<Float>(1, 0, 0)
-    private static let yAxis = SIMD3<Float>(0, 1, 0)
-    private static let zAxis = SIMD3<Float>(0, 0, 1)
+    static func degrees(_ value: Float) -> Float { value * .pi / 180 }
+    static let xAxis = SIMD3<Float>(1, 0, 0)
+    static let yAxis = SIMD3<Float>(0, 1, 0)
+    static let zAxis = SIMD3<Float>(0, 0, 1)
 
-    private static func direction(_ v: SIMD3<Float>, fallback: SIMD3<Float>) -> SIMD3<Float> {
+    static func direction(_ v: SIMD3<Float>, fallback: SIMD3<Float>) -> SIMD3<Float> {
         let length = simd_length(v)
         return length > 1e-4 && length.isFinite ? v / length : fallback
     }
 
-    private static func smooth(_ low: Float, _ high: Float, _ x: Float) -> Float {
+    static func smooth(_ low: Float, _ high: Float, _ x: Float) -> Float {
         let t = min(max((x - low) / (high - low), 0), 1)
         return t * t * (3 - 2 * t)
     }
@@ -145,7 +145,7 @@ enum AvatarMotionAuthor {
     }
 
     /// 左右を入れ替えた回転
-    private static func mirrored(_ q: simd_quatf) -> simd_quatf {
+    static func mirrored(_ q: simd_quatf) -> simd_quatf {
         simd_quatf(ix: q.imag.x, iy: -q.imag.y, iz: -q.imag.z, r: q.real)
     }
 
@@ -338,6 +338,25 @@ enum AvatarMotionAuthor {
 
         return list
     }()
+
+    /// 手がふさがっているあいだ（キーボード・ゲームコントローラーのモード）に使う動き。腕を使わないものだけ。
+    /// 腕と手は、手もとの動きで別に付ける
+    static let handsFreeGestures: [Gesture] = {
+        var list = gestures.filter { $0.left.isEmpty && $0.right.isEmpty && $0.category != .greeting }
+        // 首をかしげる
+        list.append(Gesture(
+            name: "Tilt", category: .talk, duration: 2.6,
+            head: [Turn(time: 0), Turn(time: 0.5, pitch: 2, yaw: 5, roll: 6), Turn(time: 1.6, pitch: 2, yaw: 5, roll: 6), Turn(time: 2.6)],
+            torso: [Turn(time: 0), Turn(time: 0.6, roll: 2), Turn(time: 1.6, roll: 2), Turn(time: 2.6)]
+        ))
+        // 手もとを見る
+        list.append(Gesture(
+            name: "Glance", category: .talk, duration: 2.4,
+            head: [Turn(time: 0), Turn(time: 0.45, pitch: 15, yaw: -3), Turn(time: 1.2, pitch: 15, yaw: 3), Turn(time: 1.8), Turn(time: 2.4)],
+            torso: [Turn(time: 0), Turn(time: 0.5, pitch: 3), Turn(time: 1.2, pitch: 3), Turn(time: 1.8), Turn(time: 2.4)]
+        ))
+        return list
+    }()
 }
 
 /// アプリに入っている体のアニメーション。体のアニメーションは、これだけを使う（ファイルからは読み込まない）
@@ -362,4 +381,13 @@ public enum AvatarMotionLibrary {
 
     /// 使う体のアニメーション。flipped なら、横を示す動きで体の右の手を上げる
     public static func clips(flipped: Bool = false) -> [AvatarMotionClip] { flipped ? builtinFlipped : builtin }
+
+    /// 手がふさがっているあいだに使う体のアニメーション（待機、うなずく、首をかしげる、手もとを見る）。
+    /// 腕を使う動きと、最後のあいさつは入れない
+    public static let handsFree: [AvatarMotionClip] = AvatarMotionAuthor.handsFreeGestures.map(AvatarMotionAuthor.clip)
+
+    /// settings のアバターに使う体のアニメーション。手もとの動きのモードでは、腕を使わないものだけ
+    public static func clips(for settings: AvatarSettings) -> [AvatarMotionClip] {
+        settings.handActivity == .standard ? clips(flipped: settings.pointsWithRightHand) : handsFree
+    }
 }

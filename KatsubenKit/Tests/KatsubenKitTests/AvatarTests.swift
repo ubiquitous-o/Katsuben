@@ -1083,6 +1083,74 @@ final class AvatarTests: XCTestCase {
         }
     }
 
+    /// 手もとの動きのモード：保存して開き直しても残り、書き出しの全フレームに、手もとの姿勢が入る
+    func testExportWithHandActivity() async throws {
+        let dir = try folder("export-hands.katsuben")
+        try await makeScreen(url: dir.appendingPathComponent("screen.mov"), width: 640, height: 360, seconds: 3, fps: 30)
+        try writeWAV(to: dir.appendingPathComponent("mic.wav"), silence: 1.5, tone: 1.5)
+
+        var manifest = ProjectManifest()
+        manifest.name = "hands"
+        manifest.media.width = 640
+        manifest.media.height = 360
+        manifest.media.duration = 3
+        manifest.media.fps = 30
+        manifest.media.micFile = "mic.wav"
+        manifest.canvas.padding = 0
+        manifest.export.fps = 30
+        manifest.export.resolution = .source
+        manifest.avatar.enabled = true
+        manifest.avatar.kind = .vrm
+        manifest.avatar.activity = .keyboard
+        try ProjectStore.saveManifest(manifest, to: dir)
+        // 1 秒の所で、F（左の人差し指）を打った記録
+        try ProjectStore.saveEvents(RecordedEvents(keys: [KeyEvent(t: 1, key: "F", modifiers: [], special: false)]), to: dir)
+        let project = try ProjectStore.load(dir)
+        XCTAssertEqual(project.manifest.avatar.activity, .keyboard)
+        XCTAssertEqual(project.manifest.avatar, manifest.avatar)
+
+        func bend(_ pose: AvatarMotionPose?, _ bone: AvatarMotionBone) -> Float {
+            2 * acos(min(abs(pose?.rotation(bone).real ?? 1), 1)) * 180 / .pi
+        }
+        let fake = FakeModel()
+        let out = dir.deletingLastPathComponent().appendingPathComponent("avatar-hands-export.mp4")
+        try await Exporter().export(project: project, to: out, model: fake) { _ in }
+        let requests = fake.requests
+        XCTAssertGreaterThanOrEqual(requests.count, 85)
+        XCTAssertTrue(requests.allSatisfy { $0.hands?.prop.activity == .keyboard }, "全フレームに、手もとの姿勢が入る")
+        // 記録の時刻に、その指で打つ。ほかの時刻は、手を置いて待つ
+        let struck = try XCTUnwrap(requests.min { abs($0.time - 1) < abs($1.time - 1) })
+        let waiting = try XCTUnwrap(requests.min { abs($0.time - 2.2) < abs($1.time - 2.2) })
+        XCTAssertGreaterThan(bend(struck.hands?.pose, .leftIndexProximal), bend(waiting.hands?.pose, .leftIndexProximal) + 12)
+        // 体のアニメーションは、腕を使わないものだけ（待機と、話しているあいだのうなずき・かしげ・手もとを見る）
+        XCTAssertTrue(requests.allSatisfy { $0.gesture != nil })
+        XCTAssertTrue(requests.allSatisfy { request in
+            // 体のアニメーションの腕は、下ろしたまま（腕と手は、手もとの姿勢で別に付ける）
+            (request.gesture?.worldRotation(.leftUpperArm).act(SIMD3(1, 0, 0)).y ?? 0) < -0.9
+                && (request.gesture?.worldRotation(.rightUpperArm).act(SIMD3(-1, 0, 0)).y ?? 0) < -0.9
+        })
+
+        // ゲームコントローラーに変えて、カメラ映像から動かす設定にしても、手もとの姿勢は入る（カメラ映像は無い）
+        manifest.avatar.activity = .controller
+        manifest.avatar.motionMode = .camera
+        try ProjectStore.saveManifest(manifest, to: dir)
+        let changed = try ProjectStore.load(dir)
+        XCTAssertEqual(changed.manifest.avatar.activity, .controller)
+        let other = FakeModel()
+        try await Exporter().export(project: changed, to: out, model: other) { _ in }
+        XCTAssertGreaterThanOrEqual(other.requests.count, 85)
+        XCTAssertTrue(other.requests.allSatisfy { $0.hands?.prop.activity == .controller && $0.mode == .camera })
+        XCTAssertGreaterThan(Set(other.requests.compactMap { $0.hands?.prop.rotation.vector.x }).count, 40, "時間で動く")
+
+        // 標準に戻すと、入らない
+        manifest.avatar.activity = .standard
+        try ProjectStore.saveManifest(manifest, to: dir)
+        let plain = FakeModel()
+        try await Exporter().export(project: try ProjectStore.load(dir), to: out, model: plain) { _ in }
+        XCTAssertTrue(plain.requests.allSatisfy { $0.hands == nil })
+        try? FileManager.default.removeItem(at: out)
+    }
+
     /// 3D モデルのアバター：合成は、絵が届くのを待ってから仕上げる（書き出しまで通す）
     func testExportWithModelSource() async throws {
         let dir = try folder("export-model.katsuben")

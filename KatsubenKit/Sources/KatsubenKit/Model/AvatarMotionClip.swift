@@ -27,6 +27,24 @@ public enum AvatarMotionBone: String, CaseIterable, Sendable {
 
     private static let indexes: [AvatarMotionBone: Int] = Dictionary(uniqueKeysWithValues: allCases.enumerated().map { ($1, $0) })
 
+    /// 体の左の側の骨か、右の側の骨か。まんなかの骨は nil
+    public var isLeft: Bool? {
+        if rawValue.hasPrefix("left") { return true }
+        if rawValue.hasPrefix("right") { return false }
+        return nil
+    }
+
+    /// 手もとの動きで動かす骨か（上腕・前腕・手・指）
+    public var isArm: Bool {
+        guard isLeft != nil else { return false }
+        return !["Shoulder", "Leg", "Foot", "Toes"].contains { rawValue.hasSuffix($0) }
+    }
+
+    /// 指の骨か
+    public var isFinger: Bool {
+        ["Thumb", "Index", "Middle", "Ring", "Little"].contains { rawValue.contains($0) }
+    }
+
     /// 親の骨。腰には無い
     public var parent: AvatarMotionBone? {
         switch self {

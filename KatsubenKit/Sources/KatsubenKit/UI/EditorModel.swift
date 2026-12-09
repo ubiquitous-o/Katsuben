@@ -250,7 +250,7 @@ public final class EditorModel: ObservableObject {
 
     /// いまの内容で、1 フレームを描くのに必要な情報をまとめる
     private func makeState() -> RenderState {
-        RenderState(manifest: manifest, events: events, directory: url, voice: voiceLevels, model: avatarModel, character: avatarCharacter, body: avatarBody, motions: AvatarMotionLibrary.clips(flipped: manifest.avatar.pointsWithRightHand))
+        RenderState(manifest: manifest, events: events, directory: url, voice: voiceLevels, model: avatarModel, character: avatarCharacter, body: avatarBody, motions: AvatarMotionLibrary.clips(for: manifest.avatar))
     }
 
     /// 止まっているときに、今のフレームを描き直させる
