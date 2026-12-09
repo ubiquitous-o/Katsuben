@@ -148,9 +148,30 @@ public struct KeyOverlaySettings: Codable, Equatable, Sendable {
     public init() {}
 }
 
-/// マウス操作の表示。画面の隅にマウスの図を置き、押したボタンとホイールの動きをそこで見せる
+/// 操作を図で見せる機器
+public enum PointerDevice: String, Codable, CaseIterable, Sendable {
+    case mouse, gamepad
+
+    public var label: String {
+        switch self {
+        case .mouse: L("マウス", "Mouse")
+        case .gamepad: L("ゲームコントローラー", "Game Controller")
+        }
+    }
+
+    /// 知らない機器（あとの版で増えたもの）が保存されていたら、マウスにする
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = PointerDevice(rawValue: raw) ?? .mouse
+    }
+}
+
+/// マウス操作の表示。画面の隅にマウスの図を置き、押したボタンとホイールの動きをそこで見せる。
+/// 機器をゲームコントローラーにすると、コントローラーの図で、押したボタンとスティックの動きを見せる
 public struct MouseOverlaySettings: Codable, Equatable, Sendable {
     public var enabled: Bool = true
+    /// 図にする機器
+    public var device: PointerDevice = .mouse
     public var anchor: OverlayAnchor = .topRight
     /// キャンバス短辺に対する、マウスの図の高さの割合
     public var size: Double = 0.11
@@ -161,6 +182,21 @@ public struct MouseOverlaySettings: Codable, Equatable, Sendable {
     public static let anchors: [OverlayAnchor] = [.bottomLeft, .bottomRight, .topLeft, .topRight]
 
     public init() {}
+
+    enum CodingKeys: String, CodingKey {
+        case enabled, device, anchor, size, color
+    }
+
+    /// 機器の項目が無い、以前のプロジェクトは、マウス。それ以外の項目は、以前と同じく必ず要る
+    /// （無ければ、さらに前の形式として、プロジェクトの読み込み側で読み替える）
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try c.decode(Bool.self, forKey: .enabled)
+        device = try c.decodeIfPresent(PointerDevice.self, forKey: .device) ?? .mouse
+        anchor = try c.decode(OverlayAnchor.self, forKey: .anchor)
+        size = try c.decode(Double.self, forKey: .size)
+        color = try c.decode(RGBA.self, forKey: .color)
+    }
 }
 
 // MARK: - カメラのワイプ

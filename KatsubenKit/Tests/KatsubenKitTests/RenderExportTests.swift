@@ -1439,4 +1439,193 @@ final class RenderExportTests: XCTestCase {
         XCTAssertFalse(migrated.mouse.enabled)
         XCTAssertTrue(migrated.keys.enabled)
     }
+
+    /// ゲームコントローラーの操作の表示。記録は「変わったときの状態」で、次の記録まで同じ状態が続く
+    func testGamepadIndicator() throws {
+        var events = RecordedEvents()
+        events.gamepad = [
+            GamepadSample(t: 0),
+            GamepadSample(t: 1.0, buttons: [.south]),
+            GamepadSample(t: 1.5),
+            GamepadSample(t: 2.0, buttons: [.east, .up]),
+            GamepadSample(t: 2.5),
+            GamepadSample(t: 3.0, lx: 1, ly: 0, rt: 0.5),
+            GamepadSample(t: 4.0, buttons: [.leftShoulder, .leftStick], lt: 1),
+            GamepadSample(t: 5.0),
+        ]
+        XCTAssertTrue(events.hasGamepadInput)
+        XCTAssertFalse(events.isEmpty)
+        XCTAssertNil(events.gamepad.index(at: -0.1))
+        XCTAssertEqual(events.gamepad.index(at: 0), 0)
+        XCTAssertEqual(events.gamepad.index(at: 1.2), 1)
+        XCTAssertEqual(events.gamepad.index(at: 99), 7)
+
+        // 押しているあいだは 1。離すと、0.2 秒かけて消える
+        XCTAssertTrue(GamepadIndicatorState(events: events, at: -1).isIdle)
+        XCTAssertTrue(GamepadIndicatorState(events: events, at: 0.5).isIdle)
+        var s = GamepadIndicatorState(events: events, at: 1.2)
+        XCTAssertEqual(s.level(.south), 1)
+        XCTAssertEqual(s.level(.east), 0)
+        XCTAssertFalse(s.isIdle)
+        XCTAssertEqual(GamepadIndicatorState(events: events, at: 1.55).level(.south), 0.75, accuracy: 0.01)
+        XCTAssertTrue(GamepadIndicatorState(events: events, at: 1.8).isIdle)
+        s = GamepadIndicatorState(events: events, at: 2.1)
+        XCTAssertEqual(s.level(.east), 1)
+        XCTAssertEqual(s.level(.up), 1)
+        XCTAssertEqual(s.level(.south), 0)
+        // スティックとトリガーは、そのときの値
+        s = GamepadIndicatorState(events: events, at: 3.5)
+        XCTAssertEqual(s.leftStick, CGPoint(x: 1, y: 0))
+        XCTAssertEqual(s.rightTrigger, 0.5)
+        XCTAssertEqual(s.leftTrigger, 0)
+        XCTAssertFalse(s.isIdle)
+        s = GamepadIndicatorState(events: events, at: 4.5)
+        XCTAssertEqual(s.level(.leftShoulder), 1)
+        XCTAssertEqual(s.level(.leftStick), 1)
+        XCTAssertEqual(s.leftTrigger, 1)
+        XCTAssertEqual(s.leftStick, .zero)
+        XCTAssertTrue(GamepadIndicatorState(events: events, at: 6).isIdle)
+        XCTAssertTrue(GamepadIndicatorState(events: RecordedEvents(), at: 1).isIdle)
+
+        // 画面の隅に図を描く
+        var manifest = ProjectManifest()
+        manifest.media.width = 1280
+        manifest.media.height = 720
+        manifest.media.duration = 10
+        manifest.canvas.background = .solid
+        manifest.canvas.colorA = RGBA(0, 0, 1)
+        XCTAssertEqual(manifest.mouse.device, .mouse, "既定はマウス")
+        manifest.mouse.device = .gamepad
+        manifest.mouse.anchor = .bottomLeft
+        let canvas = CGSize(width: 1280, height: 720)
+        let renderer = FrameRenderer()
+        func frame(_ time: Double, _ manifest: ProjectManifest, _ events: RecordedEvents) -> CIImage {
+            renderer.render(screen: nil, camera: nil, time: time, state: RenderState(manifest: manifest, events: events), canvas: canvas)
+        }
+        // 図の高さは 720 × 0.11 × 1.3 = 103。左下の角から 22 + 4 の位置に本体がある
+        let height = FrameRenderer.gamepadHeight(settings: manifest.mouse, unit: 720).rounded()
+        XCTAssertEqual(height, 103)
+        let layout = GamepadGlyph.Layout(height: height)
+        func color(_ image: CIImage, _ point: CGPoint) -> (r: Int, g: Int, b: Int) {
+            let q = pixels(image, size: canvas)
+            let x = Int((point.x + 26).rounded()), y = Int((point.y + 26).rounded())
+            let j = ((q.height - 1 - y) * q.width + x) * 4
+            return (Int(q.data[j]), Int(q.data[j + 1]), Int(q.data[j + 2]))
+        }
+        let palm = layout.point(0.5, 0.42)
+        var image = frame(1.2, manifest, events)
+        XCTAssertGreaterThan(color(image, layout.face(.south)).r, 200, "下のボタンが塗られる")
+        XCTAssertLessThan(color(image, layout.face(.south)).b, 90)
+        XCTAssertLessThan(color(image, layout.face(.east)).r, 80, "右のボタンは塗られない")
+        XCTAssertLessThan(color(image, palm).b, 120, "本体の暗い色")
+        image = frame(2.1, manifest, events)
+        XCTAssertGreaterThan(color(image, layout.face(.east)).r, 200, "右のボタンが塗られる")
+        XCTAssertLessThan(color(image, layout.face(.south)).r, 80)
+        let up = layout.dpadArm(.up), down = layout.dpadArm(.down)
+        XCTAssertGreaterThan(color(image, CGPoint(x: up.midX, y: up.midY)).r, 200, "十字キーの上が塗られる")
+        XCTAssertLessThan(color(image, CGPoint(x: down.midX, y: down.midY)).r, 80)
+        // スティックのつまみは、倒した向きへ動いて塗られる。トリガーは、押し込んだぶんだけ下から塗られる
+        image = frame(3.5, manifest, events)
+        let leftStick = layout.stick(left: true)
+        XCTAssertGreaterThan(color(image, CGPoint(x: leftStick.x + layout.stickTravel, y: leftStick.y)).r, 200)
+        XCTAssertLessThan(color(image, layout.stick(left: false)).r, 80, "右のスティックは塗られない")
+        let trigger = layout.trigger(left: false)
+        XCTAssertGreaterThan(color(image, CGPoint(x: trigger.midX, y: trigger.minY + trigger.height * 0.3)).r, 200)
+        XCTAssertLessThan(color(image, CGPoint(x: trigger.midX, y: trigger.minY + trigger.height * 0.72)).r, 80)
+        image = frame(4.5, manifest, events)
+        let shoulder = layout.shoulder(left: true)
+        XCTAssertGreaterThan(color(image, CGPoint(x: shoulder.midX, y: shoulder.midY)).r, 200, "左上のボタンが塗られる")
+        XCTAssertGreaterThan(color(image, leftStick).r, 200, "押し込んだスティックが塗られる")
+        // 何もしていないときも、図そのものは出ている
+        XCTAssertLessThan(color(frame(0.5, manifest, events), palm).b, 120)
+        // 表示を切ると出ない。機器がマウスなら、コントローラーの図は出ない（この録画には、マウス操作の記録も無い）
+        var hidden = manifest
+        hidden.mouse.enabled = false
+        XCTAssertGreaterThan(color(frame(1.2, hidden, events), palm).b, 240)
+        var mouse = manifest
+        mouse.mouse.device = .mouse
+        XCTAssertGreaterThan(color(frame(1.2, mouse, events), palm).b, 240)
+        // コントローラーの記録が無い録画では出さない
+        XCTAssertGreaterThan(color(frame(1.2, manifest, RecordedEvents()), palm).b, 240)
+
+        // 目で確かめるための一覧（KATSUBEN_TEST_OUT があるときだけ）
+        if let out = ProcessInfo.processInfo.environment["KATSUBEN_TEST_OUT"] {
+            var big = manifest
+            big.mouse.size = 0.22
+            big.canvas.colorA = RGBA(0.2, 0.45, 0.4)
+            var all = events
+            all.gamepad += [
+                GamepadSample(t: 6, buttons: [.north, .west, .down, .left, .right, .rightShoulder, .menu, .options, .home, .rightStick], lx: -0.7, ly: 0.7, rx: 0.3, ry: -1, lt: 0.3, rt: 1),
+                GamepadSample(t: 7),
+            ]
+            let times = [0.5, 1.2, 1.6, 2.1, 3.5, 4.5, 6.5]
+            let cell = CGRect(x: 0, y: 0, width: 360, height: 260)
+            var sheet = CIImage.empty()
+            for (i, time) in times.enumerated() {
+                sheet = frame(time, big, all).cropped(to: cell).transformed(by: CGAffineTransform(translationX: cell.width * CGFloat(i % 4), y: cell.height * CGFloat(1 - i / 4))).composited(over: sheet)
+            }
+            try writePNG(sheet, size: CGSize(width: cell.width * 4, height: cell.height * 2), to: URL(fileURLWithPath: out).appendingPathComponent("gamepad-indicator.png"))
+            try writePNG(frame(2.1, manifest, events), size: canvas, to: URL(fileURLWithPath: out).appendingPathComponent("gamepad-frame.png"))
+        }
+
+        // 保存して読み直せる。動かしていないスティックやトリガーの値は、書かない
+        XCTAssertEqual(try JSONDecoder().decode(RecordedEvents.self, from: JSONEncoder().encode(events)), events)
+        let stored = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(events)) as? [String: Any])
+        let samples = try XCTUnwrap(stored["gamepad"] as? [[String: Any]])
+        XCTAssertEqual(Set(samples[0].keys), ["t"])
+        XCTAssertEqual(Set(samples[1].keys), ["t", "buttons"])
+        XCTAssertEqual(Set(samples[5].keys), ["t", "lx", "rt"])
+        // コントローラーの記録が無い、以前の録画も読める
+        let old = try JSONDecoder().decode(RecordedEvents.self, from: Data(#"{"mouse":[],"clicks":[],"keys":[]}"#.utf8))
+        XCTAssertTrue(old.gamepad.isEmpty)
+        XCTAssertFalse(old.hasGamepadInput)
+        // 手で書き換えたファイル：時刻順に並べ直し、値は範囲に収め、知らないボタンのビットがあっても読む
+        let odd = try JSONDecoder().decode(RecordedEvents.self, from: Data(#"{"gamepad":[{"t":2,"lx":1e300,"lt":-5},{"t":1,"buttons":1048577,"ry":-9}]}"#.utf8))
+        XCTAssertEqual(odd.gamepad.map(\.t), [1, 2])
+        XCTAssertEqual(odd.gamepad[0].ry, -1)
+        XCTAssertEqual(odd.gamepad[1].lx, 1)
+        XCTAssertEqual(odd.gamepad[1].lt, 0)
+        XCTAssertEqual(GamepadIndicatorState(events: odd, at: 1.5).level(.south), 1)
+        XCTAssertFalse(frame(1.5, manifest, odd).extent.isEmpty)
+
+        // 設定：機器の項目が無い、以前のプロジェクトはマウス。ほかの値はそのまま残る。知らない機器もマウス
+        var custom = ProjectManifest()
+        custom.mouse.device = .gamepad
+        custom.mouse.anchor = .bottomRight
+        custom.mouse.size = 0.2
+        XCTAssertEqual(try JSONDecoder().decode(ProjectManifest.self, from: JSONEncoder().encode(custom)).mouse, custom.mouse)
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(custom)) as? [String: Any])
+        var saved = try XCTUnwrap(object["mouse"] as? [String: Any])
+        XCTAssertEqual(saved["device"] as? String, "gamepad")
+        saved["device"] = nil
+        object["mouse"] = saved
+        var loaded = try JSONDecoder().decode(ProjectManifest.self, from: JSONSerialization.data(withJSONObject: object)).mouse
+        XCTAssertEqual(loaded.device, .mouse)
+        XCTAssertEqual(loaded.anchor, .bottomRight)
+        XCTAssertEqual(loaded.size, 0.2)
+        saved["device"] = "steeringWheel"
+        object["mouse"] = saved
+        loaded = try JSONDecoder().decode(ProjectManifest.self, from: JSONSerialization.data(withJSONObject: object)).mouse
+        XCTAssertEqual(loaded.device, .mouse)
+        XCTAssertEqual(loaded.size, 0.2)
+
+        // 記録する側：スティックの遊びより小さい傾きは 0。値は小数 2 桁
+        XCTAssertTrue(GamepadRecorder.stick(x: 0.05, y: -0.08) == (0, 0))
+        XCTAssertTrue(GamepadRecorder.stick(x: 0.70711, y: -0.5) == (0.71, -0.5))
+        XCTAssertTrue(GamepadRecorder.stick(x: .nan, y: 1) == (0, 0))
+        XCTAssertEqual(GamepadRecorder.trigger(0.02), 0)
+        XCTAssertEqual(GamepadRecorder.trigger(0.456), 0.46)
+        XCTAssertEqual(GamepadRecorder.trigger(7), 1)
+        // 録画の先頭の時刻を 0 にする。録画より前の最後の状態は、t = 0 として残す。録画より後は捨てる
+        let raw = [
+            GamepadSample(t: 98), GamepadSample(t: 99, buttons: [.west]), GamepadSample(t: 101),
+            GamepadSample(t: 103, buttons: [.north]), GamepadSample(t: 120, buttons: [.south]),
+        ]
+        let finalized = GamepadRecorder.finalize(raw, origin: 100, duration: 10)
+        XCTAssertEqual(finalized.map(\.t), [0, 1, 3])
+        XCTAssertEqual(finalized.map(\.buttons), [[.west], [], [.north]])
+        // つないだだけで、何も操作していない録画は、空にする
+        XCTAssertTrue(GamepadRecorder.finalize([GamepadSample(t: 99), GamepadSample(t: 101)], origin: 100, duration: 10).isEmpty)
+        XCTAssertTrue(GamepadRecorder.finalize([], origin: 100, duration: 10).isEmpty)
+    }
 }

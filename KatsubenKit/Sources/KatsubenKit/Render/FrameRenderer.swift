@@ -16,6 +16,7 @@ extension RGBA {
 final class FrameRenderer {
     private let text = TextRasterizer()
     private let mouse = MouseGlyph()
+    private let gamepad = GamepadGlyph()
 
     /// model は、この時刻の 3D モデルの絵（背景は透明）。3D モデルのアバターのときだけ渡す
     func render(screen: CIImage?, camera: CIImage?, time: Double, state: RenderState, canvas: CGSize, model: CIImage? = nil) -> CIImage {
@@ -99,9 +100,19 @@ final class FrameRenderer {
             output = keyBadges(state: state, time: time, layout: layout, captionTop: captionTop, over: output)
         }
 
-        // マウス操作（画面の隅のマウスの図）
-        if m.mouse.enabled, !(state.events.clicks.isEmpty && state.events.scrolls.isEmpty) {
-            output = mouseIndicator(state: state, time: time, layout: layout, over: output)
+        // マウス操作（画面の隅のマウスの図）、またはゲームコントローラーの操作（コントローラーの図）。
+        // その操作の記録が無い録画では、出さない
+        if m.mouse.enabled {
+            switch m.mouse.device {
+            case .mouse:
+                if !(state.events.clicks.isEmpty && state.events.scrolls.isEmpty) {
+                    output = mouseIndicator(state: state, time: time, layout: layout, over: output)
+                }
+            case .gamepad:
+                if !state.events.gamepad.isEmpty {
+                    output = gamepadIndicator(state: state, time: time, layout: layout, over: output)
+                }
+            }
         }
 
         // 声のクレジット表記
@@ -702,6 +713,21 @@ final class FrameRenderer {
             out = label.transformed(by: CGAffineTransform(translationX: x.rounded(), y: y.rounded())).composited(over: out)
         }
         return out
+    }
+
+    /// コントローラーの図の高さ。マウスの図と同じ「サイズ」でも、部品が細かいので、少し大きく描く
+    static func gamepadHeight(settings: MouseOverlaySettings, unit: CGFloat) -> CGFloat {
+        unit * settings.size * 1.3
+    }
+
+    /// 画面の隅にゲームコントローラーの図を置く。押したボタン、スティック、トリガーの動きを、その図の上で見せる
+    private func gamepadIndicator(state: RenderState, time: Double, layout: FrameLayout, over base: CIImage) -> CIImage {
+        let settings = state.manifest.mouse
+        let unit = layout.unit
+        let status = GamepadIndicatorState(events: state.events, at: time)
+        guard let glyph = gamepad.image(state: status, height: Self.gamepadHeight(settings: settings, unit: unit), color: settings.color) else { return base }
+        let origin = anchoredOrigin(settings.anchor, size: glyph.extent.size, margin: unit * 0.03, canvas: layout.canvas)
+        return glyph.transformed(by: CGAffineTransform(translationX: origin.x, y: origin.y)).composited(over: base)
     }
 
     private func keyBadges(state: RenderState, time: Double, layout: FrameLayout, captionTop: CGFloat, over base: CIImage) -> CIImage {

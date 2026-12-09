@@ -207,19 +207,35 @@ struct InspectorView: View {
                     SliderRow(title: L("サイズ", "Size"), value: $model.manifest.cursor.highlightSize, range: 0.01...0.1, format: percent)
                 }
             }
-            Section(L("マウス操作", "Mouse Actions")) {
-                Toggle(L("マウス操作を表示", "Show Mouse Actions"), isOn: $model.manifest.mouse.enabled)
+            Section(L("マウス・ゲームコントローラーの操作", "Mouse and Game Controller Actions")) {
+                Toggle(L("操作を表示", "Show Actions"), isOn: $model.manifest.mouse.enabled)
                 if model.manifest.mouse.enabled {
+                    Picker(L("機器", "Device"), selection: $model.manifest.mouse.device) {
+                        ForEach(PointerDevice.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
                     Picker(L("位置", "Position"), selection: $model.manifest.mouse.anchor) {
                         ForEach(MouseOverlaySettings.anchors, id: \.self) { Text($0.label).tag($0) }
                     }
                     SliderRow(title: L("サイズ", "Size"), value: $model.manifest.mouse.size, range: 0.06...0.22, format: percent)
                     ColorPicker(L("色", "Color"), selection: $model.manifest.mouse.color.color, supportsOpacity: false)
                 }
-                Text(L("画面の隅にマウスの図を表示し、押したボタン、スクロール、ピンチをその図で示します。", "Shows a mouse figure in a corner of the frame and indicates pressed buttons, scrolling, and pinching on it."))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                LabeledContent(L("スクロールの記録数", "Recorded Scrolls"), value: "\(model.events.scrolls.count)")
+                switch model.manifest.mouse.device {
+                case .mouse:
+                    Text(L("画面の隅にマウスの図を表示し、押したボタン、スクロール、ピンチをその図で示します。", "Shows a mouse figure in a corner of the frame and indicates pressed buttons, scrolling, and pinching on it."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    LabeledContent(L("スクロールの記録数", "Recorded Scrolls"), value: "\(model.events.scrolls.count)")
+                case .gamepad:
+                    Text(L("画面の隅にゲームコントローラーの図を表示し、押したボタン、スティックの傾き、トリガーの押し込みをその図で示します。", "Shows a game controller figure in a corner of the frame and indicates pressed buttons, stick movement, and trigger pressure on it."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    if model.events.gamepad.isEmpty {
+                        Text(L("この録画には、ゲームコントローラーの操作の記録がありません。録画中に接続していたコントローラーの操作が記録されます。", "This recording has no game controller data. Actions on a controller connected during recording are recorded."))
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
+                }
             }
             Section(L("キー入力", "Keystrokes")) {
                 Toggle(L("キー入力を表示", "Show Keystrokes"), isOn: $model.manifest.keys.enabled)

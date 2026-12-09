@@ -8,16 +8,19 @@ public struct RecordedEvents: Codable, Equatable, Sendable {
     public var keys: [KeyEvent] = []
     /// スクロールとピンチ
     public var scrolls: [ScrollEvent] = []
+    /// ゲームコントローラーの状態。変わったときだけ記録してある（次の記録まで、同じ状態が続く）。時刻順
+    public var gamepad: [GamepadSample] = []
 
-    public init(mouse: [MouseSample] = [], clicks: [ClickEvent] = [], keys: [KeyEvent] = [], scrolls: [ScrollEvent] = []) {
+    public init(mouse: [MouseSample] = [], clicks: [ClickEvent] = [], keys: [KeyEvent] = [], scrolls: [ScrollEvent] = [], gamepad: [GamepadSample] = []) {
         self.mouse = mouse
         self.clicks = clicks
         self.keys = keys
         self.scrolls = scrolls
+        self.gamepad = gamepad
     }
 
     enum CodingKeys: String, CodingKey {
-        case mouse, clicks, keys, scrolls
+        case mouse, clicks, keys, scrolls, gamepad
     }
 
     /// 項目が増えても、以前の録画を読めるようにする
@@ -27,6 +30,8 @@ public struct RecordedEvents: Codable, Equatable, Sendable {
         clicks = try c.decodeIfPresent([ClickEvent].self, forKey: .clicks) ?? []
         keys = try c.decodeIfPresent([KeyEvent].self, forKey: .keys) ?? []
         scrolls = try c.decodeIfPresent([ScrollEvent].self, forKey: .scrolls) ?? []
+        // 時刻順でないと、ある時刻の状態を探せない。手で書き換えたファイルに備えて、並べ直す
+        gamepad = (try c.decodeIfPresent([GamepadSample].self, forKey: .gamepad) ?? []).filter(\.t.isFinite).sorted { $0.t < $1.t }
     }
 
     /// 時刻 t のカーソル位置（サンプル間は線形補間）。サンプルが無ければ nil。
@@ -36,8 +41,11 @@ public struct RecordedEvents: Codable, Equatable, Sendable {
 
     /// 記録が 1 つも無いか
     public var isEmpty: Bool {
-        mouse.isEmpty && clicks.isEmpty && keys.isEmpty && scrolls.isEmpty
+        mouse.isEmpty && clicks.isEmpty && keys.isEmpty && scrolls.isEmpty && gamepad.isEmpty
     }
+
+    /// ゲームコントローラーを操作した記録があるか（つないだだけで、何も押していない録画は含めない）
+    public var hasGamepadInput: Bool { gamepad.contains { !$0.isNeutral } }
 }
 
 extension Array where Element == MouseSample {
@@ -180,4 +188,127 @@ public struct KeyEvent: Codable, Equatable, Sendable {
     }
 
     public var display: String { modifiers.joined() + key }
+}
+
+/// ゲームコントローラーのボタン。押しているものを、ビットの組で持つ。
+/// 名前は、ボタンの並びでの位置（下・右・左・上）で付ける。刻印（A / × など）は機種で違う
+public struct GamepadButtons: OptionSet, Codable, Hashable, Sendable {
+    public let rawValue: Int
+    public init(rawValue: Int) { self.rawValue = rawValue }
+
+    /// 右手側の 4 つのボタン。下（Xbox の A、PlayStation の ×）、右、左、上
+    public static let south = GamepadButtons(rawValue: 1 << 0)
+    public static let east = GamepadButtons(rawValue: 1 << 1)
+    public static let west = GamepadButtons(rawValue: 1 << 2)
+    public static let north = GamepadButtons(rawValue: 1 << 3)
+    /// 上側の左右のボタン（L1 / R1、LB / RB）
+    public static let leftShoulder = GamepadButtons(rawValue: 1 << 4)
+    public static let rightShoulder = GamepadButtons(rawValue: 1 << 5)
+    /// スティックの押し込み（L3 / R3）
+    public static let leftStick = GamepadButtons(rawValue: 1 << 6)
+    public static let rightStick = GamepadButtons(rawValue: 1 << 7)
+    /// 十字キー
+    public static let up = GamepadButtons(rawValue: 1 << 8)
+    public static let down = GamepadButtons(rawValue: 1 << 9)
+    public static let left = GamepadButtons(rawValue: 1 << 10)
+    public static let right = GamepadButtons(rawValue: 1 << 11)
+    /// 中央の右のボタン（メニュー、OPTIONS、＋）と、左のボタン（表示、シェア、−）
+    public static let menu = GamepadButtons(rawValue: 1 << 12)
+    public static let options = GamepadButtons(rawValue: 1 << 13)
+    /// 中央のボタン（ホーム、PS、Xbox）。届けば記録するが、図には出さない
+    public static let home = GamepadButtons(rawValue: 1 << 14)
+
+    /// 図に出すもの全部。新しい順ではなく、ビットの順
+    public static let all: [GamepadButtons] = (0...14).map { GamepadButtons(rawValue: 1 << $0) }
+
+    public init(from decoder: Decoder) throws {
+        rawValue = try decoder.singleValueContainer().decode(Int.self)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+}
+
+/// ある時刻からの、ゲームコントローラーの状態
+public struct GamepadSample: Codable, Equatable, Sendable {
+    public var t: Double
+    public var buttons: GamepadButtons
+    /// 左右のスティックの傾き（-1...1）。x は右が正、y は上が正
+    public var lx: Double
+    public var ly: Double
+    public var rx: Double
+    public var ry: Double
+    /// 左右のトリガー（L2 / R2、LT / RT）の押し込み（0...1）
+    public var lt: Double
+    public var rt: Double
+
+    public init(t: Double, buttons: GamepadButtons = [], lx: Double = 0, ly: Double = 0, rx: Double = 0, ry: Double = 0, lt: Double = 0, rt: Double = 0) {
+        self.t = t
+        self.buttons = buttons
+        self.lx = lx
+        self.ly = ly
+        self.rx = rx
+        self.ry = ry
+        self.lt = lt
+        self.rt = rt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case t, buttons, lx, ly, rx, ry, lt, rt
+    }
+
+    /// 無い項目は 0（倒していない・押していない）。値は範囲に収める
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func number(_ key: CodingKeys, _ range: ClosedRange<Double>) throws -> Double {
+            guard let value = try c.decodeIfPresent(Double.self, forKey: key), value.isFinite else { return 0 }
+            return min(max(value, range.lowerBound), range.upperBound)
+        }
+        t = try c.decode(Double.self, forKey: .t)
+        buttons = try c.decodeIfPresent(GamepadButtons.self, forKey: .buttons) ?? []
+        lx = try number(.lx, -1...1)
+        ly = try number(.ly, -1...1)
+        rx = try number(.rx, -1...1)
+        ry = try number(.ry, -1...1)
+        lt = try number(.lt, 0...1)
+        rt = try number(.rt, 0...1)
+    }
+
+    /// 0 の値は書かない（ほとんどの時刻で、スティックもトリガーも動いていない）
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(t, forKey: .t)
+        if !buttons.isEmpty { try c.encode(buttons, forKey: .buttons) }
+        for (key, value) in [(CodingKeys.lx, lx), (.ly, ly), (.rx, rx), (.ry, ry), (.lt, lt), (.rt, rt)] where value != 0 {
+            try c.encode(value, forKey: key)
+        }
+    }
+
+    /// 何も押しておらず、スティックもトリガーも動かしていない
+    public var isNeutral: Bool {
+        buttons.isEmpty && lx == 0 && ly == 0 && rx == 0 && ry == 0 && lt == 0 && rt == 0
+    }
+
+    /// 時刻のほかが同じか
+    public func hasSameState(as other: GamepadSample) -> Bool {
+        var a = self
+        a.t = other.t
+        return a == other
+    }
+}
+
+extension Array where Element == GamepadSample {
+    /// 時刻 t の状態の番号（t 以前で、いちばん新しい記録）。それより前なら nil。時刻順に並んでいること
+    public func index(at t: Double) -> Int? {
+        guard let first, first.t <= t else { return nil }
+        var lo = 0
+        var hi = count - 1
+        while lo < hi {
+            let mid = (lo + hi + 1) / 2
+            if self[mid].t <= t { lo = mid } else { hi = mid - 1 }
+        }
+        return lo
+    }
 }

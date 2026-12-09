@@ -26,6 +26,7 @@ public final class RecordingSession: ObservableObject {
 
     private var screen: ScreenRecorder?
     private let events = EventRecorder()
+    private let gamepad = GamepadRecorder()
     private let camera: CameraRecorder
     private var source: CaptureSource?
     private var options = RecordingOptions()
@@ -72,11 +73,13 @@ public final class RecordingSession: ObservableObject {
         events.contentRect = source.currentRect
         events.start()
         keysUnavailable = options.keyMode != .none && !events.hasFullAccess
+        gamepad.start()
 
         do {
             try await recorder.start()
         } catch {
             events.stop()
+            gamepad.stop()
             if usesCamera { _ = await camera.endRecording() }
             try? FileManager.default.removeItem(at: url)
             projectURL = nil
@@ -108,6 +111,7 @@ public final class RecordingSession: ObservableObject {
         timer?.invalidate()
         timer = nil
         events.stop()
+        gamepad.stop()
 
         let cameraFirst = usesCamera ? await camera.endRecording() : nil
         let result: ScreenRecorder.Result
@@ -121,7 +125,8 @@ public final class RecordingSession: ObservableObject {
 
         let origin = result.firstPTS.seconds
         let duration = max(0, result.endPTS.seconds - origin)
-        let recorded = events.finalize(origin: origin, duration: duration)
+        var recorded = events.finalize(origin: origin, duration: duration)
+        recorded.gamepad = gamepad.finalize(origin: origin, duration: duration)
 
         var manifest = ProjectManifest()
         manifest.name = name
@@ -141,6 +146,8 @@ public final class RecordingSession: ObservableObject {
             manifest.media.cameraOffset = cameraFirst.seconds - origin
         }
         manifest.camera.enabled = cameraFirst != nil
+        // コントローラーを操作した録画では、操作の図を、はじめからコントローラーにしておく
+        if recorded.hasGamepadInput { manifest.mouse.device = .gamepad }
         manifest.export.fps = options.fps
         manifest.zoom.segments = AutoZoom.generate(events: recorded, duration: duration, params: manifest.zoom.auto, transition: manifest.zoom.transition)
 
