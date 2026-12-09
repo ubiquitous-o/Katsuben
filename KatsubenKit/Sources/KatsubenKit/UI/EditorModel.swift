@@ -545,6 +545,14 @@ public final class EditorModel: ObservableObject {
         manifest.avatar = avatar
     }
 
+    /// 小道具（キーボード・ゲームコントローラー）の位置を、はじめの位置に戻す
+    func resetAvatarPropOffset() {
+        beginUndoStep()
+        var avatar = manifest.avatar
+        avatar.propOffset = AvatarPropOffset()
+        manifest.avatar = avatar
+    }
+
     func resetAvatarModelRotation() {
         beginUndoStep()
         var avatar = manifest.avatar

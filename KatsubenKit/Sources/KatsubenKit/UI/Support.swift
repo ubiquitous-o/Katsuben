@@ -50,6 +50,12 @@ func rateLabel(_ rate: Double) -> String { String(format: "×%g", rate) }
 
 func percent(_ v: Double) -> String { "\(Int((v * 100).rounded()))%" }
 
+/// 符号付きのパーセント（0 は、符号なし）
+func signedPercent(_ v: Double) -> String {
+    let value = Int((v * 100).rounded())
+    return value == 0 ? "0%" : String(format: "%+d%%", value)
+}
+
 /// 幅を指定できるプルダウン。
 /// SwiftUI の Picker は、いちばん長い選択肢に合わせた幅にしかならず、並べると幅がそろわない。
 /// これは置いた場所の幅いっぱいに広がり、収まらない名前は末尾を省略する

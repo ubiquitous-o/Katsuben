@@ -150,6 +150,8 @@ public struct AvatarHandMotion: Sendable {
     let size: Float
     /// 置く所。キーボードでは、手首を置く所（片方の腕ぶん。x は外側）。ゲームコントローラーでは、コントローラーのまんなか
     let home: SIMD3<Float>
+    /// 位置の調整のうち、左右のずれ（体の左へ。モデルの座標での長さ）。上下と前後のずれは、home に入っている
+    let sideways: Float
     /// 録画したキー入力から作った打鍵。記録を使わない（ずっと動かす）なら nil
     let strokes: [Stroke]?
 
@@ -163,14 +165,19 @@ public struct AvatarHandMotion: Sendable {
 
     /// 標準のモードでは、手もとの動きは無い（nil）。
     /// keys は録画したキー入力。キーボードのモードで、文字キーの記録があれば、その時刻に合わせて打つ。
-    /// 記録が無いか、ショートカットだけの記録（文字キーを記録しない設定での録画）なら、ずっと打ち続ける
-    public init?(activity: AvatarActivity, keys: [KeyEvent] = [], arms: AvatarArmGeometry = .standard) {
+    /// 記録が無いか、ショートカットだけの記録（文字キーを記録しない設定での録画）なら、ずっと打ち続ける。
+    /// offset は、小道具の位置の調整。手も、いっしょに動く。体の前面より手前へは、動かない
+    public init?(activity: AvatarActivity, keys: [KeyEvent] = [], arms: AvatarArmGeometry = .standard, offset: AvatarPropOffset = AvatarPropOffset()) {
         guard activity != .standard else { return nil }
         self.activity = activity
         let arms = arms.resolved
         self.arms = arms
         size = arms.propUnit * (activity == .controller ? Self.controllerSize : Self.keyboardSize)
-        home = activity == .controller ? Self.controllerHome(arms: arms, size: size) : Self.keyboardHome(arms: arms, size: size)
+        // 位置の調整：1 が、腕の長さの半分（値は、作るときに −1...1 に収めてある）
+        let offset = AvatarPropOffset(x: offset.x, y: offset.y, z: offset.z)
+        let shift = SIMD3<Float>(Float(offset.x), Float(offset.y), Float(offset.z)) * (arms.upper + arms.lower) * Self.offsetReach
+        sideways = shift.x
+        home = activity == .controller ? Self.controllerHome(arms: arms, size: size, shift: shift) : Self.keyboardHome(arms: arms, size: size, shift: shift)
         if activity == .keyboard, Self.followsRecord(keys: keys) {
             strokes = keys.filter { $0.t.isFinite }.sorted { $0.t < $1.t }.map(Self.stroke)
         } else {
@@ -397,10 +404,25 @@ public struct AvatarHandMotion: Sendable {
     /// ゲームコントローラーの、表の面を顔のほうへ起こす角度（度）
     static let controllerLift: Float = 34
 
+    /// 位置の調整の 1 が、腕の長さ（肩から手首まで）のどれだけか
+    static let offsetReach: Float = 0.5
+
     /// 体の前に出す。置く所の候補を、wanted から fallback（x と y）へ少しずつ動かしながら、
     /// 体の前面より前（needed が返す z 以上）に置いても手首が届く、はじめの候補を返す。
-    /// どれも届かない体つき（腕が短く、体が厚い）では、いちばん届きやすい候補。腕は、そこへ向けて伸ばす
+    /// どれも届かない体つき（腕が短く、体が厚い）では、いちばん届きやすい候補。腕は、そこへ向けて伸ばす。
+    /// shift は、利用者による位置の調整（上下と前後）。決めた所から動かす。体の前面より手前へは、動かさない
     private static func placed(
+        _ wanted: SIMD3<Float>, toward fallback: SIMD2<Float>, arms: AvatarArmGeometry, shift: SIMD3<Float>,
+        wrist: (SIMD3<Float>) -> SIMD3<Float>, needed: (Float) -> Float
+    ) -> SIMD3<Float> {
+        var point = settled(wanted, toward: fallback, arms: arms, wrist: wrist, needed: needed)
+        guard shift.y != 0 || shift.z != 0 else { return point }
+        point.y += shift.y
+        point.z = max(point.z + shift.z, needed(point.y))
+        return point
+    }
+
+    private static func settled(
         _ wanted: SIMD3<Float>, toward fallback: SIMD2<Float>, arms: AvatarArmGeometry,
         wrist: (SIMD3<Float>) -> SIMD3<Float>, needed: (Float) -> Float
     ) -> SIMD3<Float> {
@@ -422,7 +444,7 @@ public struct AvatarHandMotion: Sendable {
     }
 
     /// キーボードを打つときの、手首を置く所。ひじを体の横に置いて、手を体の前に出した所。体が厚いモデルでは、体の前面より前へ出す
-    private static func keyboardHome(arms: AvatarArmGeometry, size: Float) -> SIMD3<Float> {
+    private static func keyboardHome(arms: AvatarArmGeometry, size: Float, shift: SIMD3<Float>) -> SIMD3<Float> {
         let h = arms.hand, arm = arms.upper + arms.lower
         let tilt = Author.degrees(keyboardTilt)
         // 手首から、キーボードの手前の縁までの、前への距離
@@ -430,7 +452,7 @@ public struct AvatarHandMotion: Sendable {
         let wanted = SIMD3<Float>(homeKey * keyPitch * size + 0.12 * h, -1.12 * arms.upper, 1.02 * arms.lower)
         // 届かないときは、手を上げ、肩の前へ寄せる（キーボードの上からは出ない）
         let fallback = SIMD2<Float>(max(wanted.x, min(arms.shoulder, 0.8 * size)), -0.15 * arm)
-        return placed(wanted, toward: fallback, arms: arms, wrist: { $0 }) { y in
+        return placed(wanted, toward: fallback, arms: arms, shift: shift, wrist: { $0 }) { y in
             max(
                 arms.front.depth(from: y - 0.45 * h - 0.15 * size, to: y + 0.15 * h) + 0.12 * size - edge,
                 arms.front.depth(from: y - 0.25 * h, to: y + 0.25 * h) + 0.2 * h
@@ -444,14 +466,14 @@ public struct AvatarHandMotion: Sendable {
     }
 
     /// ゲームコントローラーを持つ所（コントローラーのまんなか）。体が厚いモデルでは、体の前面より前へ出す
-    private static func controllerHome(arms: AvatarArmGeometry, size: Float) -> SIMD3<Float> {
+    private static func controllerHome(arms: AvatarArmGeometry, size: Float, shift: SIMD3<Float>) -> SIMD3<Float> {
         let h = arms.hand, arm = arms.upper + arms.lower
         let lifted = simd_quatf(angle: -Author.degrees(controllerLift), axis: Author.xAxis)
         let grip = lifted.act(controllerGrip(arms: arms, size: size))
         // 持ち手の先（体にいちばん近い所）
         let end = lifted.act(SIMD3(0, -0.22, -0.5) * size)
         let wanted = SIMD3<Float>(0, -0.98 * arms.upper, 1.2 * arms.lower)
-        return placed(wanted, toward: SIMD2(0, -0.15 * arm), arms: arms, wrist: { $0 + grip }) { y in
+        return placed(wanted, toward: SIMD2(0, -0.15 * arm), arms: arms, shift: shift, wrist: { $0 + grip }) { y in
             max(
                 arms.front.depth(from: y + end.y - 0.1 * size, to: y + 0.15 * size) + 0.1 * size - end.z,
                 arms.front.depth(from: y + grip.y - 0.3 * h, to: y + grip.y + 0.3 * h) + 0.2 * h - grip.z
@@ -507,7 +529,8 @@ public struct AvatarHandMotion: Sendable {
             let hover = (0.05 + 0.05 * moving - 0.09 * down) * h
             // 打っていないあいだも、わずかに動く
             let drift = SIMD3(Self.noise(time * 0.31, salt + 1), Self.noise(time * 0.27, salt + 2), Self.noise(time * 0.23, salt + 3)) * 0.012 * h
-            let wrist = home + drift + SIMD3(shift.x, 0, 0) + along * shift.y + normal * hover
+            // 位置の調整の左右のずれは、左右の手を同じ向きへ動かす（x は外側なので、右の手では向きが逆）
+            let wrist = home + drift + SIMD3(shift.x + (left ? sideways : -sideways), 0, 0) + along * shift.y + normal * hover
 
             // 手は、キーボードの面に沿って奥を向く。親指の側を、少し上げる。外へ運んだ手は、少し外を向く
             let turn = min(max(shift.x / (3 * pitch), -1), 1) * 0.16
@@ -527,7 +550,7 @@ public struct AvatarHandMotion: Sendable {
             bare.append(Self.flexed(local, by: 18 * down, left: left))
         }
         // キーボードは、手首の少し先・少し下。キーの面は、指先が下りる高さ。G と H のあいだを、体のまんなかに合わせる
-        let position = SIMD3<Float>((Self.keyCenter - 7.5) * pitch, home.y, home.z) + along * (0.74 * h) - normal * (0.154 * h + 0.046 * size)
+        let position = SIMD3<Float>((Self.keyCenter - 7.5) * pitch + sideways, home.y, home.z) + along * (0.74 * h) - normal * (0.154 * h + 0.046 * size)
         let prop = AvatarPropPose(activity: .keyboard, position: position, rotation: simd_quatf(angle: tilt, axis: Author.xAxis), scale: size)
         return AvatarHandsPose(pose: pose, bareLeftHand: bare[0], bareRightHand: bare[1], prop: prop)
     }
@@ -566,7 +589,7 @@ public struct AvatarHandMotion: Sendable {
         let rotation = simd_quatf(angle: -lift, axis: Author.xAxis) * simd_quatf(angle: yaw, axis: Author.yAxis) * simd_quatf(angle: roll, axis: Author.zAxis)
         // 置く所：ゆっくり揺れながら、傾けた側へ寄り、引き上げる
         let center = home + SIMD3(n(0.4, 306), n(0.5, 307), n(0.45, 308)) * SIMD3(0.08, 0.05, 0.04) * h
-            + SIMD3(0.16 * lean, 0.15 * pull - 0.025 * mash, 0.05 * pull) * h
+            + SIMD3(0.16 * lean, 0.15 * pull - 0.025 * mash, 0.05 * pull) * h + SIMD3(sideways, 0, 0)
         let grip = Self.controllerGrip(arms: arms, size: size)
         // 手に対して大きいコントローラーでは、握る指を開く
         let open = min(max(size / h - 1, 0), 2) * 9

@@ -482,6 +482,23 @@ struct InspectorView: View {
                     .font(.caption)
                     .foregroundStyle(.orange)
             }
+            // 位置の調整。モードごとに持つ
+            LabeledContent(activity == .keyboard ? L("キーボードの位置", "Keyboard Position") : L("ゲームコントローラーの位置", "Game Controller Position")) {
+                Button(L("初期位置に戻す", "Reset")) { model.resetAvatarPropOffset() }
+                    .controlSize(.small)
+                    .disabled(model.manifest.avatar.propOffset.isZero)
+            }
+            // 左右反転しているときは、スライダーの右が画面の右になるように、向きを入れ替える
+            let flip: Double = model.manifest.avatar.mirrored ? -1 : 1
+            SliderRow(title: L("左右", "Horizontal"), value: Binding(
+                get: { model.manifest.avatar.propOffset.x * flip },
+                set: { model.manifest.avatar.propOffset.x = $0 * flip }
+            ), range: AvatarPropOffset.range, format: signedPercent)
+            SliderRow(title: L("上下", "Vertical"), value: $model.manifest.avatar.propOffset.y, range: AvatarPropOffset.range, format: signedPercent)
+            SliderRow(title: L("前後", "Distance"), value: $model.manifest.avatar.propOffset.z, range: AvatarPropOffset.range, format: signedPercent)
+            Text(L("手は、調整した位置に合わせて動きます。腕が届かない位置では、手が離れます。体に重なる位置へは移動しません。", "The hands follow the adjusted position. Where the arms cannot reach, the hands come off. It does not move to a position that overlaps the body."))
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
     }
 

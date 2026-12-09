@@ -109,6 +109,43 @@ public enum AvatarMotionMode: String, Codable, CaseIterable, Sendable {
 }
 
 /// 3D モデルの、手もとの動きのモード。カメラ映像に何が映っているかには関係なく、選んだ動きをする
+/// 小道具（キーボード・ゲームコントローラー）の位置の調整。はじめの位置からのずれ（−1...1）。
+/// 1 は、腕の長さ（肩から手首まで）の半分。手は、小道具に合わせて動く
+public struct AvatarPropOffset: Codable, Equatable, Sendable {
+    /// 左右。正は、モデルの左（左右反転していない絵では、画面の右）
+    public var x: Double = 0
+    /// 上下。正は、上
+    public var y: Double = 0
+    /// 前後。正は、体から離れる向き
+    public var z: Double = 0
+
+    public static let range: ClosedRange<Double> = -1...1
+
+    public init(x: Double = 0, y: Double = 0, z: Double = 0) {
+        self.x = Self.clamped(x)
+        self.y = Self.clamped(y)
+        self.z = Self.clamped(z)
+    }
+
+    /// 調整していないか
+    public var isZero: Bool { x == 0 && y == 0 && z == 0 }
+
+    private static func clamped(_ value: Double) -> Double {
+        value.isFinite ? min(max(value, range.lowerBound), range.upperBound) : 0
+    }
+
+    enum CodingKeys: String, CodingKey { case x, y, z }
+
+    /// 無い項目・数でない項目は 0。範囲の外の値は、範囲に収める
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func number(_ key: CodingKeys) -> Double { Self.clamped((try? c.decodeIfPresent(Double.self, forKey: key)) ?? 0) }
+        x = number(.x)
+        y = number(.y)
+        z = number(.z)
+    }
+}
+
 public enum AvatarActivity: String, Codable, CaseIterable, Sendable {
     /// 手もとの動きを付けない（アニメーションの付け方どおりに動く）
     case standard
@@ -264,6 +301,28 @@ public struct AvatarSettings: Codable, Equatable, Sendable {
     /// 3D モデルの、手もとの動きのモード（標準・キーボード・ゲームコントローラー）。キャラ素材では使わない
     public var activity: AvatarActivity = .standard
 
+    /// 小道具（キーボード・ゲームコントローラー）の位置の調整。モードごとに持つ
+    public var keyboardOffset = AvatarPropOffset()
+    public var controllerOffset = AvatarPropOffset()
+
+    /// いまのモードの、小道具の位置の調整。標準のモードでは、調整なし
+    public var propOffset: AvatarPropOffset {
+        get {
+            switch activity {
+            case .keyboard: keyboardOffset
+            case .controller: controllerOffset
+            case .standard: AvatarPropOffset()
+            }
+        }
+        set {
+            switch activity {
+            case .keyboard: keyboardOffset = newValue
+            case .controller: controllerOffset = newValue
+            case .standard: break
+            }
+        }
+    }
+
     /// いまの種類で使う、手もとの動きのモード。キャラ素材では、いつも標準
     public var handActivity: AvatarActivity { kind == .vrm ? activity : .standard }
     /// 手もとの動きで、手が表示範囲の下に切れはじめる寄り具合。これより寄せると、手もとが映らない
@@ -280,7 +339,7 @@ public struct AvatarSettings: Codable, Equatable, Sendable {
     public init() {}
 
     enum CodingKeys: String, CodingKey {
-        case enabled, kind, stamp, character, parts, talkingBody, moodParts, model, sample, credit, framing, zoom, yaw, pitch, light, characterPlacement, vrmPlacement, anchor, size, marginX, marginY, mirrored, sensitivity, motion, motionMode, activity
+        case enabled, kind, stamp, character, parts, talkingBody, moodParts, model, sample, credit, framing, zoom, yaw, pitch, light, characterPlacement, vrmPlacement, anchor, size, marginX, marginY, mirrored, sensitivity, motion, motionMode, activity, keyboardOffset, controllerOffset
     }
 
     /// 無い項目は既定値にする。項目が増えても、以前のプロジェクトを読める
@@ -340,6 +399,9 @@ public struct AvatarSettings: Codable, Equatable, Sendable {
         motionMode = try c.decodeIfPresent(AvatarMotionMode.self, forKey: .motionMode) ?? d.motionMode
         // 無ければ標準（いままでの動き）。文字列でない値が入っていても、読み込みを止めない
         activity = (try? c.decodeIfPresent(AvatarActivity.self, forKey: .activity)) ?? d.activity
+        // 無ければ調整なし。壊れた値が入っていても、読み込みを止めない
+        keyboardOffset = (try? c.decodeIfPresent(AvatarPropOffset.self, forKey: .keyboardOffset)) ?? d.keyboardOffset
+        controllerOffset = (try? c.decodeIfPresent(AvatarPropOffset.self, forKey: .controllerOffset)) ?? d.controllerOffset
     }
 
     /// 以前の選び方（framing）は、書き出さない
@@ -365,6 +427,8 @@ public struct AvatarSettings: Codable, Equatable, Sendable {
         try c.encode(motion, forKey: .motion)
         try c.encode(motionMode, forKey: .motionMode)
         try c.encode(activity, forKey: .activity)
+        try c.encode(keyboardOffset, forKey: .keyboardOffset)
+        try c.encode(controllerOffset, forKey: .controllerOffset)
     }
 
     /// 上下に傾けられる角度の上限（ラジアン）

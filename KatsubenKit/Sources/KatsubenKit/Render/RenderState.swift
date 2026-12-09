@@ -84,7 +84,7 @@ public struct RenderState: Sendable {
             avatarModel = manifest.avatar.kind == .vrm ? model : nil
             if let avatarModel {
                 // 手もとの動きは、アニメーションの付け方（自動・カメラ映像から）に関係なく付ける
-                avatarHands = AvatarHandMotion(activity: manifest.avatar.handActivity, keys: events.keys, arms: avatarModel.arms)
+                avatarHands = AvatarHandMotion(activity: manifest.avatar.handActivity, keys: events.keys, arms: avatarModel.arms, offset: manifest.avatar.propOffset)
             }
             if avatarModel != nil, manifest.avatar.motionMode == .auto, !motions.isEmpty {
                 avatarMotion = AvatarMotionPlan(

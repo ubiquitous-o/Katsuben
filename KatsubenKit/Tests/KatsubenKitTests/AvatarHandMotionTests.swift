@@ -527,6 +527,102 @@ final class AvatarHandMotionTests: XCTestCase {
         }
     }
 
+    // MARK: 位置の調整
+
+    /// 小道具の位置の調整：設定の読み書き。無ければ調整なし、範囲の外の値は収め、壊れた値でも読み込みを止めない。モードごとに持つ
+    func testPropOffsetSettings() throws {
+        func decode(_ json: String) throws -> AvatarSettings { try JSONDecoder().decode(AvatarSettings.self, from: Data(json.utf8)) }
+        XCTAssertTrue(AvatarSettings().keyboardOffset.isZero && AvatarSettings().controllerOffset.isZero)
+        XCTAssertTrue(try decode(#"{"kind":"vrm","activity":"keyboard"}"#).propOffset.isZero, "以前のプロジェクト")
+        // 保存して開き直しても残る。モードを切り替えると、そのモードの値になる
+        var settings = AvatarSettings()
+        settings.kind = .vrm
+        settings.activity = .keyboard
+        settings.propOffset = AvatarPropOffset(x: 0.25, y: -0.5, z: 1)
+        settings.activity = .controller
+        XCTAssertTrue(settings.propOffset.isZero)
+        settings.propOffset.y = 0.4
+        var stored = try JSONDecoder().decode(AvatarSettings.self, from: JSONEncoder().encode(settings))
+        XCTAssertEqual(stored, settings)
+        XCTAssertEqual(stored.propOffset, AvatarPropOffset(y: 0.4))
+        stored.activity = .keyboard
+        XCTAssertEqual(stored.propOffset, AvatarPropOffset(x: 0.25, y: -0.5, z: 1))
+        // 標準のモードでは、調整なし。書き込んでも、どちらの値も変わらない
+        stored.activity = .standard
+        XCTAssertTrue(stored.propOffset.isZero)
+        stored.propOffset = AvatarPropOffset(x: 1, y: 1, z: 1)
+        XCTAssertEqual(stored.keyboardOffset, AvatarPropOffset(x: 0.25, y: -0.5, z: 1))
+        XCTAssertEqual(stored.controllerOffset, AvatarPropOffset(y: 0.4))
+        // 範囲の外の値は収める。無い項目・数でない項目は 0
+        XCTAssertEqual(try decode(#"{"keyboardOffset":{"x":5,"y":-1e30,"z":0.5}}"#).keyboardOffset, AvatarPropOffset(x: 1, y: -1, z: 0.5))
+        XCTAssertEqual(try decode(#"{"controllerOffset":{"y":0.3}}"#).controllerOffset, AvatarPropOffset(y: 0.3))
+        XCTAssertEqual(try decode(#"{"controllerOffset":{"x":"left","y":null,"z":[1]}}"#).controllerOffset, AvatarPropOffset())
+        XCTAssertEqual(AvatarPropOffset(x: .nan, y: .infinity, z: -9), AvatarPropOffset(x: 0, y: 0, z: -1))
+        // 壊れた値でも、ほかの項目は読める
+        for value in [#""up""#, "3", "null", "[1,2,3]", "true"] {
+            let read = try decode(#"{"kind":"vrm","activity":"controller","keyboardOffset":\#(value),"controllerOffset":\#(value),"light":1.2}"#)
+            XCTAssertTrue(read.keyboardOffset.isZero && read.controllerOffset.isZero, value)
+            XCTAssertEqual(read.activity, .controller)
+            XCTAssertEqual(read.light, 1.2)
+        }
+    }
+
+    /// 小道具の位置の調整：小道具と手が、いっしょに動く。1 で、腕の長さの半分。体の前面より手前へは動かない
+    func testPropOffset() throws {
+        let reach = (arms.upper + arms.lower) * AvatarHandMotion.offsetReach
+        for activity in [AvatarActivity.keyboard, .controller] {
+            // 待っている姿勢で比べる（キーボードは、打つ時刻が先の記録を渡す）
+            let keys = [KeyEvent(t: 100, key: "A", modifiers: [], special: false)]
+            func hands(_ offset: AvatarPropOffset, arms: AvatarArmGeometry? = nil) throws -> AvatarHandsPose {
+                try XCTUnwrap(AvatarHandMotion(activity: activity, keys: keys, arms: arms ?? self.arms, offset: offset)).pose(at: 1)
+            }
+            func wrists(_ pose: AvatarHandsPose) -> (SIMD3<Float>, SIMD3<Float>) {
+                (wrist(pose.pose, left: true, arms: arms), wrist(pose.pose, left: false, arms: arms))
+            }
+            let base = try hands(AvatarPropOffset())
+            XCTAssertEqual(try hands(AvatarPropOffset(x: 0, y: 0, z: 0)), try XCTUnwrap(AvatarHandMotion(activity: activity, keys: keys, arms: arms)).pose(at: 1))
+            let (bl, br) = wrists(base)
+            // 少しのずれ（腕が届く範囲）：小道具も、左右の手も、同じだけ動く
+            for (offset, moved) in [
+                (AvatarPropOffset(x: 0.2), SIMD3<Float>(0.2 * reach, 0, 0)), (AvatarPropOffset(x: -0.2), SIMD3<Float>(-0.2 * reach, 0, 0)),
+                (AvatarPropOffset(y: 0.2), SIMD3<Float>(0, 0.2 * reach, 0)), (AvatarPropOffset(y: -0.15), SIMD3<Float>(0, -0.15 * reach, 0)),
+                (AvatarPropOffset(z: 0.2), SIMD3<Float>(0, 0, 0.2 * reach)),
+            ] {
+                let pose = try hands(offset)
+                assertValid(pose, "\(activity) \(offset)")
+                let (l, r) = wrists(pose)
+                XCTAssertLessThan(simd_length(pose.prop.position - base.prop.position - moved), 0.001, "\(activity) \(offset)")
+                XCTAssertLessThan(simd_length(l - bl - moved), 0.012, "\(activity) \(offset)：左の手")
+                XCTAssertLessThan(simd_length(r - br - moved), 0.012, "\(activity) \(offset)：右の手")
+                XCTAssertEqual(pose.prop.rotation, base.prop.rotation)
+                XCTAssertEqual(pose.prop.scale, base.prop.scale)
+            }
+            // 範囲の端でも、数値はまとも。小道具は、決めただけ動く（腕が届かなければ、手は離れる）
+            for offset in [AvatarPropOffset(x: 1, y: 1, z: 1), AvatarPropOffset(x: -1, y: -1, z: 1), AvatarPropOffset(x: 9, y: -9, z: 9)] {
+                let pose = try hands(offset)
+                assertValid(pose, "\(activity) \(offset)")
+                XCTAssertEqual(pose.prop.position.x - base.prop.position.x, Float(offset.x) * reach, accuracy: 0.001)
+                XCTAssertEqual(pose.prop.position.y - base.prop.position.y, Float(offset.y) * reach, accuracy: 0.001)
+            }
+            // 手前へ寄せても、体の前面より手前へは動かない
+            var thick = arms
+            thick.front = AvatarBodyFront(bottom: -1, step: 0.05, depths: [Float](repeating: 0.2, count: 24))
+            let close = try hands(AvatarPropOffset(z: -1), arms: thick)
+            let near = activity == .keyboard ? SIMD3<Float>(0, 0, -0.38) : SIMD3<Float>(0, -0.22, -0.5)
+            XCTAssertGreaterThan((close.prop.position + close.prop.rotation.act(near * close.prop.scale)).z, 0.2, "\(activity)")
+            XCTAssertLessThan(close.prop.position.z, try hands(AvatarPropOffset(), arms: thick).prop.position.z + 0.0001, "\(activity)")
+            // 体の厚みを測っていなくても、手前へ寄せすぎない値に収まり、数値はまとも
+            assertValid(try hands(AvatarPropOffset(z: -1)), "\(activity) close")
+        }
+        // 動いているあいだも、ずれは同じ（時間で変わらない）
+        let moved = try XCTUnwrap(AvatarHandMotion(activity: .controller, arms: arms, offset: AvatarPropOffset(x: 0.3, y: 0.2)))
+        let plain = try XCTUnwrap(AvatarHandMotion(activity: .controller, arms: arms))
+        for time in [0.0, 1.7, 4.2, 9.9] {
+            let delta = moved.pose(at: time).prop.position - plain.pose(at: time).prop.position
+            XCTAssertLessThan(simd_length(delta - SIMD3(0.3 * reach, 0.2 * reach, 0)), 0.001, "\(time)")
+        }
+    }
+
     // MARK: 描画の状態
 
     private final class StubModel: AvatarModelSource, @unchecked Sendable {
@@ -594,6 +690,16 @@ final class AvatarHandMotionTests: XCTestCase {
         let long = state({ $0.avatar.activity = .controller }, model: LongArmed())
         XCTAssertEqual(long.avatarHands?.arms.hand, 0.25)
         XCTAssertEqual(try XCTUnwrap(FrameRenderer.avatarModelRequest(time: 3, state: long, canvas: canvas)).hands?.prop.scale, LongArmed().arms.propUnit * AvatarHandMotion.controllerSize)
+
+        // 小道具の位置の調整は、いまのモードの値を使う
+        let shifted = state({
+            $0.avatar.activity = .controller
+            $0.avatar.controllerOffset = AvatarPropOffset(y: 0.5)
+            $0.avatar.keyboardOffset = AvatarPropOffset(x: 1)
+        }, model: LongArmed())
+        let plainPose = try XCTUnwrap(long.avatarHands).pose(at: 3), shiftedPose = try XCTUnwrap(shifted.avatarHands).pose(at: 3)
+        XCTAssertEqual(shiftedPose.prop.position.y - plainPose.prop.position.y, 0.5 * 0.8 * AvatarHandMotion.offsetReach, accuracy: 0.001)
+        XCTAssertEqual(shiftedPose.prop.position.x, plainPose.prop.position.x, accuracy: 0.001)
 
         // 録画したキー入力があれば、キーボードはその時刻に打つ
         let events = RecordedEvents(keys: [KeyEvent(t: 5, key: "F", modifiers: [], special: false)])
