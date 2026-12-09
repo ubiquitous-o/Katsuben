@@ -82,6 +82,10 @@ public final class AvatarModel: AvatarModelSource, @unchecked Sendable {
         geometry.padding(zoom: zoom, width: width, height: height)
     }
 
+    public func padding(zoom: Double, width: Int, height: Int, hands: AvatarHandMotion?) -> (side: Int, top: Int) {
+        geometry.padding(zoom: zoom, width: width, height: height, reach: hands?.reach ?? 0)
+    }
+
     public func render(_ request: AvatarModelRequest, completion: @escaping @Sendable (CIImage?) -> Void) {
         let stage = stage
         DispatchQueue.main.async {
@@ -418,11 +422,19 @@ private final class AvatarStage {
             arms = AvatarArmGeometry(shoulder: standard.shoulder * scale, upper: standard.upper * scale, lower: standard.lower * scale, hand: standard.hand * scale)
         }
         // 体のゆれ、弾み、髪や服のゆれのぶんの、ゆとり
-        geometry = AvatarModelGeometry(
+        var measuredGeometry = AvatarModelGeometry(
             floor: floor, top: top, hips: hips, chest: chest, neck: neck,
             reachSide: reachSide * 1.08 + height * 0.05,
             reachTop: top + (reachTop - top) * 1.08 + height * 0.06
         )
+        // 左右の肩のまんなかが、体の中心からどれだけ離れているか（小道具の届く距離は、肩のまんなかから測ってある）
+        if let a = entity.humanoid.node(for: .leftUpperArm)?.position(relativeTo: nil),
+           let b = entity.humanoid.node(for: .rightUpperArm)?.position(relativeTo: nil) {
+            let middle = (a + b) / 2
+            let away = simd_length(SIMD2(middle.x - centerX, middle.z))
+            if away.isFinite { measuredGeometry.handsOrigin = away }
+        }
+        geometry = measuredGeometry
 
         // 足の長さ
         if let node = entity.humanoid.node(for: .hips) { hipsRest = node.position }

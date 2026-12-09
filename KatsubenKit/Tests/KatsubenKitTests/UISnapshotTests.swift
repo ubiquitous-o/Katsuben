@@ -185,12 +185,12 @@ final class UISnapshotTests: XCTestCase {
             model.manifest.avatar.activity = .keyboard
             model.manifest.avatar.zoom = 0.8
             let keyboard = InspectorView(model: model, tab: .camera).frame(width: 330)
-            try snapshot(keyboard.frame(height: 1500), size: CGSize(width: 330, height: 1500), to: out.appendingPathComponent("ui-avatar-vrm-keyboard-\(language.rawValue).png"))
+            try snapshot(keyboard.frame(height: 1560), size: CGSize(width: 330, height: 1560), to: out.appendingPathComponent("ui-avatar-vrm-keyboard-\(language.rawValue).png"))
             model.manifest.avatar.activity = .controller
             model.manifest.avatar.zoom = AvatarSettings().zoom
-            model.manifest.avatar.propOffset = AvatarPropOffset(x: 0.2, y: -0.35, z: 0)
+            model.manifest.avatar.propOffset = AvatarPropOffset(x: 0.2, y: -0.35, z: 0, size: 1.3)
             let controller = InspectorView(model: model, tab: .camera).frame(width: 330)
-            try snapshot(controller.frame(height: 1500), size: CGSize(width: 330, height: 1500), to: out.appendingPathComponent("ui-avatar-vrm-controller-\(language.rawValue).png"))
+            try snapshot(controller.frame(height: 1560), size: CGSize(width: 330, height: 1560), to: out.appendingPathComponent("ui-avatar-vrm-controller-\(language.rawValue).png"))
             model.manifest.avatar.controllerOffset = AvatarPropOffset()
             model.manifest.avatar.activity = .standard
             // アニメーションは、カメラ映像から（この録画にはカメラ映像のファイルが無いので、その注意も出る）

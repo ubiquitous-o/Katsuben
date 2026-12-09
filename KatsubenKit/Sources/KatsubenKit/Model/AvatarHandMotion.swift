@@ -131,7 +131,7 @@ public struct AvatarHandMotion: Sendable {
         var left: Bool
         /// 指（0: 親指、1: 人差し指、2: 中指、3: 薬指、4: 小指）
         var finger: Int
-        /// キーの場所。x は、G と H のあいだから体の左へ、キーいくつ分か。row は、まんなかの段から奥へ、何段か（2: 数字の段、−1: 手前の段）
+        /// キーの場所。x は、キーボードのまんなかから体の左へ、キーいくつ分か。row は、まんなかの段から奥へ、何段か（2: 数字の段、−1: 手前の段）
         var x: Float = 0
         var row: Float = 0
     }
@@ -139,7 +139,9 @@ public struct AvatarHandMotion: Sendable {
     /// キー 1 つの幅と、1 段の奥行き（小道具の大きさを 1 として。AvatarStage のキーボードの形と合わせる）
     static let keyPitch: Float = 2.0 / 15
     static let keyRow: Float = 0.136
-    /// キーボードの左の端から、G と H のあいだまで（キーいくつ分か）。ここを、体のまんなかに合わせる
+    /// 文字キーの並びで、左の端から、左右の手の境目（G と H のあいだ）まで（キーいくつ分か）。
+    /// 小道具のキーボードは、体のまんなかに置く。左右の手が対称になるように、この境目を、キーボードのまんなかとして扱う
+    /// （小道具のキーに文字は無いので、実物の並びとのずれは見えない）
     static let keyCenter: Float = 6.75
     /// 手を置く所（人差し指が F と J に乗る）の x
     static let homeKey: Float = 1.5
@@ -166,15 +168,16 @@ public struct AvatarHandMotion: Sendable {
     /// 標準のモードでは、手もとの動きは無い（nil）。
     /// keys は録画したキー入力。キーボードのモードで、文字キーの記録があれば、その時刻に合わせて打つ。
     /// 記録が無いか、ショートカットだけの記録（文字キーを記録しない設定での録画）なら、ずっと打ち続ける。
-    /// offset は、小道具の位置の調整。手も、いっしょに動く。体の前面より手前へは、動かない
+    /// offset は、小道具の位置と大きさの調整。手も、いっしょに動く。体の前面より手前へは、動かない
     public init?(activity: AvatarActivity, keys: [KeyEvent] = [], arms: AvatarArmGeometry = .standard, offset: AvatarPropOffset = AvatarPropOffset()) {
         guard activity != .standard else { return nil }
         self.activity = activity
         let arms = arms.resolved
         self.arms = arms
-        size = arms.propUnit * (activity == .controller ? Self.controllerSize : Self.keyboardSize)
-        // 位置の調整：1 が、腕の長さの半分（値は、作るときに −1...1 に収めてある）
-        let offset = AvatarPropOffset(x: offset.x, y: offset.y, z: offset.z)
+        // 調整の値は、作り直して範囲に収める
+        let offset = AvatarPropOffset(x: offset.x, y: offset.y, z: offset.z, size: offset.size)
+        size = arms.propUnit * (activity == .controller ? Self.controllerSize : Self.keyboardSize) * Float(offset.size)
+        // 位置の調整：1 が、腕の長さの半分
         let shift = SIMD3<Float>(Float(offset.x), Float(offset.y), Float(offset.z)) * (arms.upper + arms.lower) * Self.offsetReach
         sideways = shift.x
         home = activity == .controller ? Self.controllerHome(arms: arms, size: size, shift: shift) : Self.keyboardHome(arms: arms, size: size, shift: shift)
@@ -407,6 +410,22 @@ public struct AvatarHandMotion: Sendable {
     /// 位置の調整の 1 が、腕の長さ（肩から手首まで）のどれだけか
     static let offsetReach: Float = 0.5
 
+    /// 小道具の、いちばん遠い端までの水平の距離（左右の肩のまんなかを通る縦の軸から。モデルの座標での長さ）。
+    /// モデルの向きを変えても、小道具はこの距離より外へ出ない。表示範囲の外の余白を決めるのに使う
+    public var reach: Float {
+        let h = arms.hand
+        let far: Float
+        switch activity {
+        case .controller:
+            // まんなかが動く幅（傾ける・引く・ゆれ）と、向きを変えても収まる半径
+            far = simd_length(SIMD2(abs(sideways) + 0.24 * h, max(home.z, 0) + 0.09 * h)) + 0.75 * size
+        default:
+            // 奥の角。幅は 2.1、奥行きは 0.76（大きさ 1 のとき）
+            far = simd_length(SIMD2(abs(sideways) + 1.05 * size, max(home.z, 0) + 0.74 * h + 0.38 * size))
+        }
+        return far.isFinite ? far : 0
+    }
+
     /// 体の前に出す。置く所の候補を、wanted から fallback（x と y）へ少しずつ動かしながら、
     /// 体の前面より前（needed が返す z 以上）に置いても手首が届く、はじめの候補を返す。
     /// どれも届かない体つき（腕が短く、体が厚い）では、いちばん届きやすい候補。腕は、そこへ向けて伸ばす。
@@ -549,8 +568,8 @@ public struct AvatarHandMotion: Sendable {
             let local = set(&pose, left: left, wrist: wrist, hand: hand, fingers: fingers)
             bare.append(Self.flexed(local, by: 18 * down, left: left))
         }
-        // キーボードは、手首の少し先・少し下。キーの面は、指先が下りる高さ。G と H のあいだを、体のまんなかに合わせる
-        let position = SIMD3<Float>((Self.keyCenter - 7.5) * pitch + sideways, home.y, home.z) + along * (0.74 * h) - normal * (0.154 * h + 0.046 * size)
+        // キーボードは、体のまんなか、手首の少し先・少し下。キーの面は、指先が下りる高さ
+        let position = SIMD3<Float>(sideways, home.y, home.z) + along * (0.74 * h) - normal * (0.154 * h + 0.046 * size)
         let prop = AvatarPropPose(activity: .keyboard, position: position, rotation: simd_quatf(angle: tilt, axis: Author.xAxis), scale: size)
         return AvatarHandsPose(pose: pose, bareLeftHand: bare[0], bareRightHand: bare[1], prop: prop)
     }

@@ -109,8 +109,8 @@ public enum AvatarMotionMode: String, Codable, CaseIterable, Sendable {
 }
 
 /// 3D モデルの、手もとの動きのモード。カメラ映像に何が映っているかには関係なく、選んだ動きをする
-/// 小道具（キーボード・ゲームコントローラー）の位置の調整。はじめの位置からのずれ（−1...1）。
-/// 1 は、腕の長さ（肩から手首まで）の半分。手は、小道具に合わせて動く
+/// 小道具（キーボード・ゲームコントローラー）の位置と大きさの調整。
+/// 位置は、はじめの位置からのずれ（−1...1）。1 は、腕の長さ（肩から手首まで）の半分。手は、小道具に合わせて動く
 public struct AvatarPropOffset: Codable, Equatable, Sendable {
     /// 左右。正は、モデルの左（左右反転していない絵では、画面の右）
     public var x: Double = 0
@@ -118,31 +118,40 @@ public struct AvatarPropOffset: Codable, Equatable, Sendable {
     public var y: Double = 0
     /// 前後。正は、体から離れる向き
     public var z: Double = 0
+    /// 大きさ。はじめの大きさ（体つきから決めた大きさ）に掛ける値
+    public var size: Double = 1
 
     public static let range: ClosedRange<Double> = -1...1
+    public static let sizeRange: ClosedRange<Double> = 0.5...2.5
 
-    public init(x: Double = 0, y: Double = 0, z: Double = 0) {
+    public init(x: Double = 0, y: Double = 0, z: Double = 0, size: Double = 1) {
         self.x = Self.clamped(x)
         self.y = Self.clamped(y)
         self.z = Self.clamped(z)
+        self.size = Self.clampedSize(size)
     }
 
-    /// 調整していないか
-    public var isZero: Bool { x == 0 && y == 0 && z == 0 }
+    /// 調整していないか（はじめの位置・はじめの大きさ）
+    public var isInitial: Bool { x == 0 && y == 0 && z == 0 && size == 1 }
 
     private static func clamped(_ value: Double) -> Double {
         value.isFinite ? min(max(value, range.lowerBound), range.upperBound) : 0
     }
 
-    enum CodingKeys: String, CodingKey { case x, y, z }
+    private static func clampedSize(_ value: Double) -> Double {
+        value.isFinite ? min(max(value, sizeRange.lowerBound), sizeRange.upperBound) : 1
+    }
 
-    /// 無い項目・数でない項目は 0。範囲の外の値は、範囲に収める
+    enum CodingKeys: String, CodingKey { case x, y, z, size }
+
+    /// 無い項目・数でない項目は、調整なし（位置は 0、大きさは 1）。範囲の外の値は、範囲に収める
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        func number(_ key: CodingKeys) -> Double { Self.clamped((try? c.decodeIfPresent(Double.self, forKey: key)) ?? 0) }
-        x = number(.x)
-        y = number(.y)
-        z = number(.z)
+        func number(_ key: CodingKeys) -> Double? { try? c.decodeIfPresent(Double.self, forKey: key) }
+        x = Self.clamped(number(.x) ?? 0)
+        y = Self.clamped(number(.y) ?? 0)
+        z = Self.clamped(number(.z) ?? 0)
+        size = Self.clampedSize(number(.size) ?? 1)
     }
 }
 
@@ -301,11 +310,11 @@ public struct AvatarSettings: Codable, Equatable, Sendable {
     /// 3D モデルの、手もとの動きのモード（標準・キーボード・ゲームコントローラー）。キャラ素材では使わない
     public var activity: AvatarActivity = .standard
 
-    /// 小道具（キーボード・ゲームコントローラー）の位置の調整。モードごとに持つ
+    /// 小道具（キーボード・ゲームコントローラー）の位置と大きさの調整。モードごとに持つ
     public var keyboardOffset = AvatarPropOffset()
     public var controllerOffset = AvatarPropOffset()
 
-    /// いまのモードの、小道具の位置の調整。標準のモードでは、調整なし
+    /// いまのモードの、小道具の位置と大きさの調整。標準のモードでは、調整なし
     public var propOffset: AvatarPropOffset {
         get {
             switch activity {

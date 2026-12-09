@@ -219,8 +219,8 @@ final class VRMModelTests: XCTestCase {
     }
 
     /// 手もとの動きを付けて描く。同じ時刻の前から少し続けて描いて、髪や服のゆれを落ち着かせる
-    private func drawHands(_ model: AvatarModel, _ activity: AvatarActivity, at time: Double, keys: [KeyEvent] = [], width: Int, height: Int, zoom: Double, yaw: Double, pitch: Double, change: (inout AvatarModelRequest) -> Void = { _ in }) async throws -> CIImage {
-        let motion = AvatarHandMotion(activity: activity, keys: keys, arms: model.arms)
+    private func drawHands(_ model: AvatarModel, _ activity: AvatarActivity, at time: Double, keys: [KeyEvent] = [], offset: AvatarPropOffset = AvatarPropOffset(), width: Int, height: Int, zoom: Double, yaw: Double, pitch: Double, change: (inout AvatarModelRequest) -> Void = { _ in }) async throws -> CIImage {
+        let motion = AvatarHandMotion(activity: activity, keys: keys, arms: model.arms, offset: offset)
         var image: CIImage?
         for i in 0..<6 {
             let t = time - Double(5 - i) / 60
@@ -286,6 +286,47 @@ final class VRMModelTests: XCTestCase {
             strips.append(row)
         }
         try writeSheet(strips, file: "vrm-hands-motion-\(name).png")
+    }
+
+    /// 小道具の大きさと位置の調整：いちばん大きくして左右の端へ寄せても、小道具が絵の左右の端で切れない
+    /// （表示範囲の外の余白に収まる）。アプリと同じ余白で描いて、絵の左右の端の列が透明なことを確かめる
+    func testHandPropAdjustmentSheet() async throws {
+        let env = ProcessInfo.processInfo.environment
+        let url = env["KATSUBEN_TEST_VRM"].map { URL(fileURLWithPath: $0) } ?? AvatarSample.available.first?.url
+        let model = try await AvatarModel.load(url: try XCTUnwrap(url))
+        let settings = AvatarSettings()
+        let height = 420
+        let width = Int((Double(height) * AvatarSettings.aspect(zoom: settings.zoom)).rounded())
+        let largest = AvatarPropOffset.sizeRange.upperBound
+        var rows: [[CIImage]] = []
+        for activity in [AvatarActivity.keyboard, .controller] {
+            for (yaw, pitch) in [(0.0, 0.0), (settings.yaw, settings.pitch), (0.5, 0.55)] {
+                var row: [CIImage] = []
+                for offset in [
+                    AvatarPropOffset(size: largest), AvatarPropOffset(x: 1, size: largest), AvatarPropOffset(x: -1, size: largest),
+                    AvatarPropOffset(x: 1, z: 1, size: largest), AvatarPropOffset(x: -1, y: 1, z: 1, size: largest), AvatarPropOffset(size: 0.5),
+                ] {
+                    let padding = model.padding(zoom: settings.zoom, width: width, height: height, hands: AvatarHandMotion(activity: activity, arms: model.arms, offset: offset))
+                    let image = try await drawHands(model, activity, at: 2.6, offset: offset, width: width, height: height, zoom: settings.zoom, yaw: yaw, pitch: pitch) {
+                        $0.side = padding.side
+                        $0.top = padding.top
+                    }
+                    let e = image.extent
+                    XCTAssertEqual(e.width, CGFloat(width + padding.side * 2))
+                    for x in [e.minX, e.maxX - 1] {
+                        var column = [UInt8](repeating: 0, count: Int(e.height) * 4)
+                        KatsubenCompositor.context.render(image, toBitmap: &column, rowBytes: 4, bounds: CGRect(x: x, y: e.minY, width: 1, height: e.height), format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+                        let covered = stride(from: 3, to: column.count, by: 4).filter { column[$0] > 8 }.count
+                        XCTAssertEqual(covered, 0, "\(activity) \(offset) yaw \(yaw)：絵の端（x = \(x)）で切れている")
+                    }
+                    // 見比べやすいように、背景を敷く
+                    row.append(image.composited(over: CIImage(color: CIColor(red: 0.36, green: 0.45, blue: 0.4)).cropped(to: e)))
+                }
+                rows.append(row)
+            }
+        }
+        let name = env["KATSUBEN_TEST_VRM"].map { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent } ?? "sample"
+        try writeSheet(rows, file: "vrm-hands-adjust-\(name).png")
     }
 
     /// 2 枚の絵で、違う点の割合（格子の点で比べる）。rect の中だけを見る
